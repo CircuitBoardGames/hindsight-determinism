@@ -30,7 +30,8 @@ class FeaturesInfo(BaseModel):
     mcp: StrictBool = Field(description="Whether MCP (Model Context Protocol) server is enabled")
     worker: StrictBool = Field(description="Whether the background worker is enabled")
     bank_config_api: StrictBool = Field(description="Whether per-bank configuration API is enabled")
-    __properties: ClassVar[List[str]] = ["observations", "mcp", "worker", "bank_config_api"]
+    file_upload_api: StrictBool = Field(description="Whether file upload/conversion API is enabled")
+    __properties: ClassVar[List[str]] = ["observations", "mcp", "worker", "bank_config_api", "file_upload_api"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -86,7 +87,8 @@ class FeaturesInfo(BaseModel):
             "observations": obj.get("observations"),
             "mcp": obj.get("mcp"),
             "worker": obj.get("worker"),
-            "bank_config_api": obj.get("bank_config_api")
+            "bank_config_api": obj.get("bank_config_api"),
+            "file_upload_api": obj.get("file_upload_api")
         })
         return _obj
 
