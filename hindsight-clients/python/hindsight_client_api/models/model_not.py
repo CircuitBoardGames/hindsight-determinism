@@ -24,7 +24,7 @@ from typing import Union, Any, List, Set, TYPE_CHECKING, Optional, Dict
 from typing_extensions import Literal, Self
 from pydantic import Field
 
-MODELNOT_ANY_OF_SCHEMAS = ["TagGroupAnd", "TagGroupLeaf", "TagGroupNot", "TagGroupOr"]
+MODELNOT_ANY_OF_SCHEMAS = ["TagGroupAndInput", "TagGroupLeaf", "TagGroupNotInput", "TagGroupOrInput"]
 
 class ModelNot(BaseModel):
     """
@@ -33,17 +33,17 @@ class ModelNot(BaseModel):
 
     # data type: TagGroupLeaf
     anyof_schema_1_validator: Optional[TagGroupLeaf] = None
-    # data type: TagGroupAnd
-    anyof_schema_2_validator: Optional[TagGroupAnd] = None
-    # data type: TagGroupOr
-    anyof_schema_3_validator: Optional[TagGroupOr] = None
-    # data type: TagGroupNot
-    anyof_schema_4_validator: Optional[TagGroupNot] = None
+    # data type: TagGroupAndInput
+    anyof_schema_2_validator: Optional[TagGroupAndInput] = None
+    # data type: TagGroupOrInput
+    anyof_schema_3_validator: Optional[TagGroupOrInput] = None
+    # data type: TagGroupNotInput
+    anyof_schema_4_validator: Optional[TagGroupNotInput] = None
     if TYPE_CHECKING:
-        actual_instance: Optional[Union[TagGroupAnd, TagGroupLeaf, TagGroupNot, TagGroupOr]] = None
+        actual_instance: Optional[Union[TagGroupAndInput, TagGroupLeaf, TagGroupNotInput, TagGroupOrInput]] = None
     else:
         actual_instance: Any = None
-    any_of_schemas: Set[str] = { "TagGroupAnd", "TagGroupLeaf", "TagGroupNot", "TagGroupOr" }
+    any_of_schemas: Set[str] = { "TagGroupAndInput", "TagGroupLeaf", "TagGroupNotInput", "TagGroupOrInput" }
 
     model_config = {
         "validate_assignment": True,
@@ -70,27 +70,27 @@ class ModelNot(BaseModel):
         else:
             return v
 
-        # validate data type: TagGroupAnd
-        if not isinstance(v, TagGroupAnd):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `TagGroupAnd`")
+        # validate data type: TagGroupAndInput
+        if not isinstance(v, TagGroupAndInput):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `TagGroupAndInput`")
         else:
             return v
 
-        # validate data type: TagGroupOr
-        if not isinstance(v, TagGroupOr):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `TagGroupOr`")
+        # validate data type: TagGroupOrInput
+        if not isinstance(v, TagGroupOrInput):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `TagGroupOrInput`")
         else:
             return v
 
-        # validate data type: TagGroupNot
-        if not isinstance(v, TagGroupNot):
-            error_messages.append(f"Error! Input type `{type(v)}` is not `TagGroupNot`")
+        # validate data type: TagGroupNotInput
+        if not isinstance(v, TagGroupNotInput):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `TagGroupNotInput`")
         else:
             return v
 
         if error_messages:
             # no match
-            raise ValueError("No match found when setting the actual_instance in ModelNot with anyOf schemas: TagGroupAnd, TagGroupLeaf, TagGroupNot, TagGroupOr. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when setting the actual_instance in ModelNot with anyOf schemas: TagGroupAndInput, TagGroupLeaf, TagGroupNotInput, TagGroupOrInput. Details: " + ", ".join(error_messages))
         else:
             return v
 
@@ -109,28 +109,28 @@ class ModelNot(BaseModel):
             return instance
         except (ValidationError, ValueError) as e:
              error_messages.append(str(e))
-        # anyof_schema_2_validator: Optional[TagGroupAnd] = None
+        # anyof_schema_2_validator: Optional[TagGroupAndInput] = None
         try:
-            instance.actual_instance = TagGroupAnd.from_json(json_str)
+            instance.actual_instance = TagGroupAndInput.from_json(json_str)
             return instance
         except (ValidationError, ValueError) as e:
              error_messages.append(str(e))
-        # anyof_schema_3_validator: Optional[TagGroupOr] = None
+        # anyof_schema_3_validator: Optional[TagGroupOrInput] = None
         try:
-            instance.actual_instance = TagGroupOr.from_json(json_str)
+            instance.actual_instance = TagGroupOrInput.from_json(json_str)
             return instance
         except (ValidationError, ValueError) as e:
              error_messages.append(str(e))
-        # anyof_schema_4_validator: Optional[TagGroupNot] = None
+        # anyof_schema_4_validator: Optional[TagGroupNotInput] = None
         try:
-            instance.actual_instance = TagGroupNot.from_json(json_str)
+            instance.actual_instance = TagGroupNotInput.from_json(json_str)
             return instance
         except (ValidationError, ValueError) as e:
              error_messages.append(str(e))
 
         if error_messages:
             # no match
-            raise ValueError("No match found when deserializing the JSON string into ModelNot with anyOf schemas: TagGroupAnd, TagGroupLeaf, TagGroupNot, TagGroupOr. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when deserializing the JSON string into ModelNot with anyOf schemas: TagGroupAndInput, TagGroupLeaf, TagGroupNotInput, TagGroupOrInput. Details: " + ", ".join(error_messages))
         else:
             return instance
 
@@ -144,7 +144,7 @@ class ModelNot(BaseModel):
         else:
             return json.dumps(self.actual_instance)
 
-    def to_dict(self) -> Optional[Union[Dict[str, Any], TagGroupAnd, TagGroupLeaf, TagGroupNot, TagGroupOr]]:
+    def to_dict(self) -> Optional[Union[Dict[str, Any], TagGroupAndInput, TagGroupLeaf, TagGroupNotInput, TagGroupOrInput]]:
         """Returns the dict representation of the actual instance"""
         if self.actual_instance is None:
             return None
@@ -158,9 +158,9 @@ class ModelNot(BaseModel):
         """Returns the string representation of the actual instance"""
         return pprint.pformat(self.model_dump())
 
-from hindsight_client_api.models.tag_group_and import TagGroupAnd
-from hindsight_client_api.models.tag_group_not import TagGroupNot
-from hindsight_client_api.models.tag_group_or import TagGroupOr
+from hindsight_client_api.models.tag_group_and_input import TagGroupAndInput
+from hindsight_client_api.models.tag_group_not_input import TagGroupNotInput
+from hindsight_client_api.models.tag_group_or_input import TagGroupOrInput
 # TODO: Rewrite to not use raise_errors
 ModelNot.model_rebuild(raise_errors=False)
 

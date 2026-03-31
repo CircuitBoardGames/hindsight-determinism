@@ -18,26 +18,26 @@ import (
 
 // Not struct for Not
 type Not struct {
-	TagGroupAnd *TagGroupAnd
+	TagGroupAndInput *TagGroupAndInput
 	TagGroupLeaf *TagGroupLeaf
-	TagGroupNot *TagGroupNot
-	TagGroupOr *TagGroupOr
+	TagGroupNotInput *TagGroupNotInput
+	TagGroupOrInput *TagGroupOrInput
 }
 
 // Unmarshal JSON data into any of the pointers in the struct
 func (dst *Not) UnmarshalJSON(data []byte) error {
 	var err error
-	// try to unmarshal JSON data into TagGroupAnd
-	err = json.Unmarshal(data, &dst.TagGroupAnd);
+	// try to unmarshal JSON data into TagGroupAndInput
+	err = json.Unmarshal(data, &dst.TagGroupAndInput);
 	if err == nil {
-		jsonTagGroupAnd, _ := json.Marshal(dst.TagGroupAnd)
-		if string(jsonTagGroupAnd) == "{}" { // empty struct
-			dst.TagGroupAnd = nil
+		jsonTagGroupAndInput, _ := json.Marshal(dst.TagGroupAndInput)
+		if string(jsonTagGroupAndInput) == "{}" { // empty struct
+			dst.TagGroupAndInput = nil
 		} else {
-			return nil // data stored in dst.TagGroupAnd, return on the first match
+			return nil // data stored in dst.TagGroupAndInput, return on the first match
 		}
 	} else {
-		dst.TagGroupAnd = nil
+		dst.TagGroupAndInput = nil
 	}
 
 	// try to unmarshal JSON data into TagGroupLeaf
@@ -53,30 +53,30 @@ func (dst *Not) UnmarshalJSON(data []byte) error {
 		dst.TagGroupLeaf = nil
 	}
 
-	// try to unmarshal JSON data into TagGroupNot
-	err = json.Unmarshal(data, &dst.TagGroupNot);
+	// try to unmarshal JSON data into TagGroupNotInput
+	err = json.Unmarshal(data, &dst.TagGroupNotInput);
 	if err == nil {
-		jsonTagGroupNot, _ := json.Marshal(dst.TagGroupNot)
-		if string(jsonTagGroupNot) == "{}" { // empty struct
-			dst.TagGroupNot = nil
+		jsonTagGroupNotInput, _ := json.Marshal(dst.TagGroupNotInput)
+		if string(jsonTagGroupNotInput) == "{}" { // empty struct
+			dst.TagGroupNotInput = nil
 		} else {
-			return nil // data stored in dst.TagGroupNot, return on the first match
+			return nil // data stored in dst.TagGroupNotInput, return on the first match
 		}
 	} else {
-		dst.TagGroupNot = nil
+		dst.TagGroupNotInput = nil
 	}
 
-	// try to unmarshal JSON data into TagGroupOr
-	err = json.Unmarshal(data, &dst.TagGroupOr);
+	// try to unmarshal JSON data into TagGroupOrInput
+	err = json.Unmarshal(data, &dst.TagGroupOrInput);
 	if err == nil {
-		jsonTagGroupOr, _ := json.Marshal(dst.TagGroupOr)
-		if string(jsonTagGroupOr) == "{}" { // empty struct
-			dst.TagGroupOr = nil
+		jsonTagGroupOrInput, _ := json.Marshal(dst.TagGroupOrInput)
+		if string(jsonTagGroupOrInput) == "{}" { // empty struct
+			dst.TagGroupOrInput = nil
 		} else {
-			return nil // data stored in dst.TagGroupOr, return on the first match
+			return nil // data stored in dst.TagGroupOrInput, return on the first match
 		}
 	} else {
-		dst.TagGroupOr = nil
+		dst.TagGroupOrInput = nil
 	}
 
 	return fmt.Errorf("data failed to match schemas in anyOf(Not)")
@@ -84,20 +84,20 @@ func (dst *Not) UnmarshalJSON(data []byte) error {
 
 // Marshal data from the first non-nil pointers in the struct to JSON
 func (src *Not) MarshalJSON() ([]byte, error) {
-	if src.TagGroupAnd != nil {
-		return json.Marshal(&src.TagGroupAnd)
+	if src.TagGroupAndInput != nil {
+		return json.Marshal(&src.TagGroupAndInput)
 	}
 
 	if src.TagGroupLeaf != nil {
 		return json.Marshal(&src.TagGroupLeaf)
 	}
 
-	if src.TagGroupNot != nil {
-		return json.Marshal(&src.TagGroupNot)
+	if src.TagGroupNotInput != nil {
+		return json.Marshal(&src.TagGroupNotInput)
 	}
 
-	if src.TagGroupOr != nil {
-		return json.Marshal(&src.TagGroupOr)
+	if src.TagGroupOrInput != nil {
+		return json.Marshal(&src.TagGroupOrInput)
 	}
 
 	return nil, nil // no data in anyOf schemas

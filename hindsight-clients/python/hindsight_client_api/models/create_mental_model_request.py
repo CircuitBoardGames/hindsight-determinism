@@ -20,7 +20,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
-from hindsight_client_api.models.mental_model_trigger import MentalModelTrigger
+from hindsight_client_api.models.mental_model_trigger_input import MentalModelTriggerInput
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -33,7 +33,7 @@ class CreateMentalModelRequest(BaseModel):
     source_query: StrictStr = Field(description="The query to run to generate content")
     tags: Optional[List[StrictStr]] = Field(default=None, description="Tags for scoped visibility")
     max_tokens: Optional[Annotated[int, Field(le=8192, strict=True, ge=256)]] = Field(default=2048, description="Maximum tokens for generated content")
-    trigger: Optional[MentalModelTrigger] = Field(default=None, description="Trigger settings")
+    trigger: Optional[MentalModelTriggerInput] = Field(default=None, description="Trigger settings")
     __properties: ClassVar[List[str]] = ["id", "name", "source_query", "tags", "max_tokens", "trigger"]
 
     model_config = ConfigDict(
@@ -100,7 +100,7 @@ class CreateMentalModelRequest(BaseModel):
             "source_query": obj.get("source_query"),
             "tags": obj.get("tags"),
             "max_tokens": obj.get("max_tokens") if obj.get("max_tokens") is not None else 2048,
-            "trigger": MentalModelTrigger.from_dict(obj["trigger"]) if obj.get("trigger") is not None else None
+            "trigger": MentalModelTriggerInput.from_dict(obj["trigger"]) if obj.get("trigger") is not None else None
         })
         return _obj
 
