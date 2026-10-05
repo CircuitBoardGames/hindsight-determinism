@@ -332,6 +332,27 @@ _T = TypeVar("_T")
 _UNCUT = sys.maxsize
 
 
+def _log_jev_usage(body: dict[str, Any], raw: Any) -> None:
+    """One greppable ``[JEV USAGE]`` line per System One reply (fork).
+
+    Each reply carries its own token counts, USD cost and id, and DecisionUsage keeps only the
+    token counts, so this reads the raw reply: on this box it is the only per-call record of what
+    recall spends on the shared key. Logging must never break recall.
+    """
+    try:
+        from ..schema_context import get_current_bank_id
+
+        usage = (raw.get("usage") if isinstance(raw, dict) else None) or {}
+        logger.info(
+            f"[JEV USAGE] kind={next(iter(body['questions']))} "
+            f"input_tokens={usage.get('input_tokens')} output_tokens={usage.get('output_tokens')} "
+            f"cost={usage.get('cost')} id={raw.get('id') if isinstance(raw, dict) else None} "
+            f"bank={get_current_bank_id()}"
+        )
+    except Exception:
+        logger.debug("[JEV USAGE] could not log reply usage", exc_info=True)
+
+
 class DecisionModel:
     # A request holds at most decision_rerank_interface.MAX_QUESTIONS questions. The token
     # ceiling is ``max_request_tokens``: it belongs to the model the endpoint serves, not to
@@ -973,7 +994,9 @@ class DecisionModel:
         if self.provider == "cloudflare":
             raw = await self._post(f"/@cf/cloudflare/{self.model}", body, headers)
             return _CloudflareEnvelope.model_validate(raw).result
-        return DecisionResponse.model_validate(await self._post("/v1/systemone", body, headers))
+        raw = await self._post("/v1/systemone", body, headers)
+        _log_jev_usage(body, raw)
+        return DecisionResponse.model_validate(raw)
 
     async def _post(self, path: str, body: dict[str, Any], headers: dict[str, str] | None = None) -> Any:
         # The slot is held per attempt, so a request waiting out its backoff frees it.
