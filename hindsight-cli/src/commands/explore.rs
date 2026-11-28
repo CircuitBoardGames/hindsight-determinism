@@ -1738,8 +1738,9 @@ pub fn run(client: &ApiClient) -> Result<()> {
     terminal.show_cursor()?;
 
     if let Err(err) = res {
-        // The error can quote the server's response body.
-        println!("Error: {}", sanitize(&format!("{:?}", err)));
+        // The error can quote the server's response body: one line, so the body cannot forge
+        // "Caused by" lines of its own.
+        println!("Error: {}", sanitize_line(&format!("{:#}", err)));
     }
 
     Ok(())
@@ -1835,6 +1836,16 @@ mod tests {
                         ..area
                     },
                 );
+            })
+            .unwrap();
+        assert_escaped(&drawn(&terminal));
+
+        // The bank list alone, so the footer's escaped status is not what satisfies the check.
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(220, 6)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_banks(f, &mut app, Rect { height: 5, ..area });
             })
             .unwrap();
         assert_escaped(&drawn(&terminal));
