@@ -1157,7 +1157,9 @@ pub fn export_template(
             ui::print_success(&format!("Template written to {}", path.display()));
         }
     } else if output_format == OutputFormat::Pretty {
-        println!("{}", json);
+        // The manifest carries agent-authored directive and mental-model text, and serde_json
+        // leaves DEL and the C1 controls unescaped. The file above keeps the value verbatim.
+        println!("{}", ui::sanitize(&json));
     } else {
         output::print_output(&manifest, output_format)?;
     }

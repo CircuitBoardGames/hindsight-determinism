@@ -41,10 +41,12 @@ pub fn list(
                         } else {
                             ui::dim("inactive")
                         };
+                        // Directives are agent-authored and an operator lists them to audit
+                        // what reaches prompts: control characters are shown, not run.
                         println!(
                             "  {} {} [{}]",
-                            ui::gradient_start(&directive.id),
-                            directive.name,
+                            ui::gradient_start(&ui::sanitize_line(&directive.id)),
+                            ui::sanitize_line(&directive.name),
                             status
                         );
 
@@ -55,7 +57,7 @@ pub fn list(
                         } else {
                             ""
                         };
-                        println!("    {}{}", ui::dim(&preview), ellipsis);
+                        println!("    {}{}", ui::dim(&ui::sanitize_line(&preview)), ellipsis);
 
                         println!();
                     }
@@ -138,7 +140,7 @@ pub fn create(
             if output_format == OutputFormat::Pretty {
                 ui::print_success(&format!(
                     "Directive '{}' created successfully",
-                    directive.id
+                    ui::sanitize_line(&directive.id)
                 ));
                 println!();
                 print_directive_detail(&directive);
@@ -260,11 +262,18 @@ pub fn delete(
     }
 }
 
-// Helper function to print directive details
+// Helper function to print directive details.
+//
+// Every field is server-returned and agent-authored, so it is escaped: a raw carriage return or
+// line clear could hide part of a rule from the operator auditing it while it stays active.
 fn print_directive_detail(directive: &types::DirectiveResponse) {
-    ui::print_section_header(&directive.name);
+    ui::print_section_header(&ui::sanitize_line(&directive.name));
 
-    println!("  {} {}", ui::dim("ID:"), ui::gradient_start(&directive.id));
+    println!(
+        "  {} {}",
+        ui::dim("ID:"),
+        ui::gradient_start(&ui::sanitize_line(&directive.id))
+    );
 
     let status = if directive.is_active {
         ui::gradient_start("active")
@@ -275,12 +284,17 @@ fn print_directive_detail(directive: &types::DirectiveResponse) {
     println!("  {} {}", ui::dim("Priority:"), directive.priority);
 
     if !directive.tags.is_empty() {
-        println!("  {} {}", ui::dim("Tags:"), directive.tags.join(", "));
+        let tags: Vec<_> = directive
+            .tags
+            .iter()
+            .map(|t| ui::sanitize_line(t))
+            .collect();
+        println!("  {} {}", ui::dim("Tags:"), tags.join(", "));
     }
 
     println!();
     println!("{}", ui::gradient_text("─── Content ───"));
     println!();
-    println!("{}", directive.content);
+    println!("{}", ui::sanitize(&directive.content));
     println!();
 }
