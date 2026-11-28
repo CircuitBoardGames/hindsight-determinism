@@ -396,7 +396,11 @@ impl ApiClient {
                 match op {
                     Some(operation) => {
                         if verbose {
-                            eprintln!("Operation {} status: {}", operation_id, operation.status);
+                            eprintln!(
+                                "Operation {} status: {}",
+                                operation_id,
+                                crate::ui::sanitize_line(&operation.status)
+                            );
                         }
                         match operation.status.as_str() {
                             "pending" | "processing" => {

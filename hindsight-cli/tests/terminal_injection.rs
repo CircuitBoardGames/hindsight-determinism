@@ -56,11 +56,12 @@ fn serve(body: String) -> String {
     format!("http://{}", addr)
 }
 
-fn run(body: serde_json::Value, args: &[&str]) -> String {
+/// Run the binary against a stub serving `body`, whatever its exit status.
+fn run_output(body: serde_json::Value, args: &[&str]) -> std::process::Output {
     let url = serve(body.to_string());
     let home = std::env::temp_dir().join(format!("hindsight-cli-inject-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_hindsight"))
+    Command::new(env!("CARGO_BIN_EXE_hindsight"))
         .env("HINDSIGHT_API_URL", &url)
         .env("HOME", &home)
         .env("NO_COLOR", "1")
@@ -69,7 +70,11 @@ fn run(body: serde_json::Value, args: &[&str]) -> String {
         .env_remove("HINDSIGHT_PROFILE")
         .args(args)
         .output()
-        .expect("run hindsight");
+        .expect("run hindsight")
+}
+
+fn run(body: serde_json::Value, args: &[&str]) -> String {
+    let output = run_output(body, args);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success(),
@@ -84,6 +89,18 @@ fn run(body: serde_json::Value, args: &[&str]) -> String {
 /// No character a terminal would act on survives, and the attempt stays
 /// visible to the operator in escaped form.
 fn assert_neutralized(stdout: &str) {
+    assert_no_raw_controls(stdout);
+    assert!(
+        stdout.contains("\\u{1b}"),
+        "escaped form should be shown:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("\n  forged-line"),
+        "a newline in a one-line field forged an output line:\n{stdout}"
+    );
+}
+
+fn assert_no_raw_controls(stdout: &str) {
     // NO_COLOR is set, so the CLI's own styling emits no ESC either.
     for c in stdout.chars() {
         let bidi = matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
@@ -94,14 +111,6 @@ fn assert_neutralized(stdout: &str) {
             stdout
         );
     }
-    assert!(
-        stdout.contains("\\u{1b}"),
-        "escaped form should be shown:\n{stdout}"
-    );
-    assert!(
-        !stdout.contains("\n  forged-line"),
-        "a newline in a one-line field forged an output line:\n{stdout}"
-    );
 }
 
 #[test]
@@ -280,6 +289,163 @@ fn directive_create_and_update_neutralize_control_sequences() {
         &["directive", "update", "bank", "dir-1", "--priority", "2"],
     );
     assert_neutralized(&stdout);
+}
+
+/// One operation row as the list endpoint returns it. The filename is the
+/// uploader's choice, and the server stores it without scrubbing.
+fn operation_row(id: &str, status: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "task_type": "file_convert_retain",
+        "items_count": 1,
+        "filename": format!("report{OSC52}{TAG}.pdf"),
+        "document_id": HYPERLINK,
+        "created_at": "2024-01-01T00:00:00Z",
+        "status": status,
+        "error_message": format!("Parser not available for report{OSC52}{TAG}.pdf"),
+    })
+}
+
+fn operations_list(rows: Vec<serde_json::Value>) -> serde_json::Value {
+    let total = rows.len();
+    serde_json::json!({
+        "bank_id": "bank",
+        "operations": rows,
+        "limit": 100,
+        "offset": 0,
+        "total": total,
+    })
+}
+
+#[test]
+fn operation_list_neutralizes_control_sequences() {
+    let body = operations_list(vec![operation_row(SPOOF, TAG)]);
+    let stdout = run(body, &["operation", "list", "bank"]);
+    assert_neutralized(&stdout);
+    assert!(stdout.contains("Filename: report"));
+}
+
+#[test]
+fn operation_get_neutralizes_control_sequences() {
+    let body = serde_json::json!({
+        "operation_id": "op-1",
+        "status": "failed",
+        "error_message": format!("Parser not available for report{OSC52}{TAG}{SPOOF}"),
+    });
+    let stdout = run(body, &["operation", "get", "bank", "op-1"]);
+    assert_neutralized(&stdout);
+    assert!(stdout.contains("Parser not available"));
+}
+
+#[test]
+fn operation_retry_and_delete_neutralize_server_messages() {
+    // serde_json escapes ESC in the rendered retry JSON but leaves the C1 CSI.
+    let retry = serde_json::json!({
+        "message": format!("retried\u{9b}2J{HYPERLINK}"),
+        "operation_id": "op-1",
+        "success": true,
+    });
+    let stdout = run(retry, &["operation", "retry", "bank", "op-1"]);
+    assert_no_raw_controls(&stdout);
+    assert!(
+        stdout.contains("\\u{9b}2J"),
+        "escaped form should be shown:\n{stdout}"
+    );
+
+    let delete = serde_json::json!({
+        "message": format!("deleted{OSC52}{TAG}"),
+        "operation_id": "op-1",
+        "success": true,
+    });
+    assert_neutralized(&run(delete, &["operation", "delete", "bank", "op-1", "-y"]));
+}
+
+#[test]
+fn retain_files_wait_neutralizes_failed_operation_error() {
+    // The stub answers the upload and the status poll with one body: the
+    // upload reads `operation_ids`, the poll reads the operations list.
+    let mut body = operations_list(vec![operation_row("op-1", "failed")]);
+    body["operation_ids"] = serde_json::json!(["op-1"]);
+    let dir =
+        std::env::temp_dir().join(format!("hindsight-cli-inject-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "hello").unwrap();
+
+    let output = run_output(
+        body,
+        &["memory", "retain-files", "bank", file.to_str().unwrap()],
+    );
+    assert!(
+        !output.status.success(),
+        "the failed operation should fail the command"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Parser not available"), "stderr: {stderr}");
+    assert_neutralized(&stderr);
+    assert_no_raw_controls(&String::from_utf8_lossy(&output.stdout));
+}
+
+#[test]
+fn retain_files_async_neutralizes_operation_ids() {
+    // --async prints the ids the upload returned and does not poll.
+    let body = serde_json::json!({ "operation_ids": [format!("op{OSC52}{TAG}")] });
+    let dir = std::env::temp_dir().join(format!(
+        "hindsight-cli-inject-async-files-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "hello").unwrap();
+
+    let stdout = run(
+        body,
+        &[
+            "memory",
+            "retain-files",
+            "bank",
+            file.to_str().unwrap(),
+            "--async",
+        ],
+    );
+    assert_neutralized(&stdout);
+    assert!(stdout.contains("Operation ID: op"), "id not printed:\n{stdout}");
+}
+
+#[test]
+fn consolidate_wait_neutralizes_failed_operation_error() {
+    let id = format!("op{TAG}");
+    let mut body = operations_list(vec![operation_row(&id, "failed")]);
+    body["operation_id"] = serde_json::json!(id);
+    body["deduplicated"] = serde_json::json!(false);
+
+    let output = run_output(
+        body,
+        &[
+            "bank",
+            "consolidate",
+            "bank",
+            "--wait",
+            "--poll-interval",
+            "0",
+        ],
+    );
+    assert!(
+        !output.status.success(),
+        "the failed operation should fail the command"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Consolidation failed: Parser"),
+        "stderr: {stderr}"
+    );
+    assert_neutralized(&stderr);
+    assert_no_raw_controls(&stdout);
+    assert!(
+        !stdout.contains("\n  forged-line"),
+        "forged line:\n{stdout}"
+    );
 }
 
 #[test]

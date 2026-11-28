@@ -678,7 +678,11 @@ pub fn consolidate(
 
             if output_format == OutputFormat::Pretty {
                 ui::print_success("Consolidation triggered");
-                println!("  {} {}", ui::dim("Operation ID:"), operation_id);
+                println!(
+                    "  {} {}",
+                    ui::dim("Operation ID:"),
+                    ui::sanitize_line(&operation_id)
+                );
                 if result.deduplicated {
                     println!(
                         "  {} Reusing existing pending consolidation task",
@@ -738,21 +742,25 @@ pub fn consolidate(
                                 if output_format == OutputFormat::Pretty {
                                     ui::print_error(&format!(
                                         "Consolidation failed: {}",
-                                        error_msg
+                                        ui::sanitize_line(error_msg)
                                     ));
                                 }
                                 std::process::exit(1);
                             }
                             Some(status) => {
                                 if output_format == OutputFormat::Pretty {
-                                    println!("  ⏳ {} ({}s elapsed)", status, elapsed);
+                                    println!(
+                                        "  ⏳ {} ({}s elapsed)",
+                                        ui::sanitize_line(status),
+                                        elapsed
+                                    );
                                 }
                             }
                             None => {
                                 if output_format == OutputFormat::Pretty {
                                     ui::print_warning(&format!(
                                         "Operation {} not found in list",
-                                        operation_id
+                                        ui::sanitize_line(&operation_id)
                                     ));
                                 }
                                 break;

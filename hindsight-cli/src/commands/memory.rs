@@ -656,7 +656,7 @@ pub fn retain_files(
             ui::print_success("Files queued for processing");
             println!("  Files: {}", file_paths.len());
             for op_id in &all_operation_ids {
-                println!("  Operation ID: {}", op_id);
+                println!("  Operation ID: {}", ui::sanitize_line(op_id));
             }
         } else {
             let result = serde_json::json!({ "operation_ids": all_operation_ids });
@@ -697,7 +697,11 @@ pub fn retain_files(
         } else {
             for msg in &failed {
                 if output_format == OutputFormat::Pretty {
-                    ui::print_error(&format!("Retain operation failed: {}", msg));
+                    // Server text that can quote the uploaded filename.
+                    ui::print_error(&format!(
+                        "Retain operation failed: {}",
+                        ui::sanitize_line(msg)
+                    ));
                 }
             }
             anyhow::bail!("{} operation(s) failed", failed.len());

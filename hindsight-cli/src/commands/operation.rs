@@ -3,18 +3,20 @@ use crate::output::{self, OutputFormat};
 use crate::ui;
 use anyhow::Result;
 
+/// Pretty lines for one operation. Every field is server text, and `filename` is the name an
+/// uploader chose, so each is printed through [`ui::sanitize_line`].
 fn operation_summary_lines(op: &crate::api::Operation) -> Vec<String> {
     let mut lines = vec![
-        format!("\n  Operation ID: {}", op.id),
-        format!("    Type: {}", op.task_type),
-        format!("    Status: {}", op.status),
+        format!("\n  Operation ID: {}", ui::sanitize_line(&op.id)),
+        format!("    Type: {}", ui::sanitize_line(&op.task_type)),
+        format!("    Status: {}", ui::sanitize_line(&op.status)),
         format!("    Items: {}", op.items_count),
     ];
     if let Some(filename) = &op.filename {
-        lines.push(format!("    Filename: {}", filename));
+        lines.push(format!("    Filename: {}", ui::sanitize_line(filename)));
     }
     if let Some(doc_id) = &op.document_id {
-        lines.push(format!("    Document ID: {}", doc_id));
+        lines.push(format!("    Document ID: {}", ui::sanitize_line(doc_id)));
     }
     lines
 }
@@ -100,7 +102,11 @@ pub fn get(
                 println!("  {} {}", ui::dim("Status:"), status_str);
 
                 if let Some(error) = &result.error_message {
-                    println!("  {} {}", ui::dim("Error:"), ui::gradient_end(error));
+                    println!(
+                        "  {} {}",
+                        ui::dim("Error:"),
+                        ui::gradient_end(&ui::sanitize_line(error))
+                    );
                 }
 
                 println!();
@@ -173,10 +179,9 @@ pub fn retry(
     if output_format == OutputFormat::Pretty {
         ui::print_success(&format!("Operation '{}' retried", operation_id));
         let json = serde_json::to_value(&result)?;
-        println!(
-            "  {}",
-            serde_json::to_string_pretty(&json).unwrap_or_default()
-        );
+        // serde_json leaves DEL and the C1 controls in the server's message as they are.
+        let rendered = serde_json::to_string_pretty(&json).unwrap_or_default();
+        println!("  {}", ui::sanitize(&rendered));
     } else {
         output::print_output(&result, output_format)?;
     }
@@ -217,10 +222,11 @@ pub fn delete(
 
     let result = response?;
     if output_format == OutputFormat::Pretty {
+        let message = ui::sanitize_line(&result.message);
         if result.success {
-            ui::print_success(&result.message);
+            ui::print_success(&message);
         } else {
-            ui::print_error(&result.message);
+            ui::print_error(&message);
         }
     } else {
         output::print_output(&result, output_format)?;
@@ -251,6 +257,28 @@ mod tests {
         let lines = operation_summary_lines(&operation(Some("notes.md")));
         assert!(lines.iter().any(|line| line == "    Filename: notes.md"));
         assert!(lines.iter().any(|line| line == "    Document ID: doc-1"));
+    }
+
+    #[test]
+    fn summary_lines_escape_control_sequences_in_server_fields() {
+        // An uploader picks the filename; OSC 52 writes the clipboard, and a newline would forge
+        // a line of output.
+        let mut op = operation(Some(
+            "a\u{1b}]52;c;cm0gLXJmIC8K\u{7}\n    Status: completed",
+        ));
+        op.status = "failed\u{9b}2J".to_string();
+        let lines = operation_summary_lines(&op);
+        for line in &lines {
+            assert!(
+                !line.trim_start_matches('\n').chars().any(char::is_control),
+                "raw control character in {line:?}"
+            );
+        }
+        assert!(lines.contains(
+            &"    Filename: a\\u{1b}]52;c;cm0gLXJmIC8K\\u{7}\\u{a}    Status: completed"
+                .to_string()
+        ));
+        assert!(lines.contains(&"    Status: failed\\u{9b}2J".to_string()));
     }
 
     #[test]
