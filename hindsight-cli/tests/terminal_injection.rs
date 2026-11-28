@@ -409,7 +409,10 @@ fn retain_files_async_neutralizes_operation_ids() {
         ],
     );
     assert_neutralized(&stdout);
-    assert!(stdout.contains("Operation ID: op"), "id not printed:\n{stdout}");
+    assert!(
+        stdout.contains("Operation ID: op"),
+        "id not printed:\n{stdout}"
+    );
 }
 
 #[test]

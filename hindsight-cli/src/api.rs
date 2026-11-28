@@ -398,7 +398,7 @@ impl ApiClient {
                         if verbose {
                             eprintln!(
                                 "Operation {} status: {}",
-                                operation_id,
+                                crate::ui::sanitize_line(operation_id),
                                 crate::ui::sanitize_line(&operation.status)
                             );
                         }
