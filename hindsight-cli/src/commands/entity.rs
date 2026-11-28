@@ -33,14 +33,14 @@ pub fn list(
         println!("Total entities: {}\n", response.items.len());
 
         for entity in &response.items {
-            println!("ID: {}", entity.id);
-            println!("  Name: {}", entity.canonical_name);
+            println!("ID: {}", ui::sanitize_line(&entity.id));
+            println!("  Name: {}", ui::sanitize_line(&entity.canonical_name));
             println!("  Mentions: {}", entity.mention_count);
             if let Some(first_seen) = &entity.first_seen {
-                println!("  First seen: {}", first_seen);
+                println!("  First seen: {}", ui::sanitize_line(first_seen));
             }
             if let Some(last_seen) = &entity.last_seen {
-                println!("  Last seen: {}", last_seen);
+                println!("  Last seen: {}", ui::sanitize_line(last_seen));
             }
             println!();
         }
@@ -73,15 +73,15 @@ pub fn get(
     if output_format == OutputFormat::Pretty {
         ui::print_section_header(&format!("Entity: {}", entity_id));
 
-        println!("ID: {}", response.id);
-        println!("Name: {}", response.canonical_name);
+        println!("ID: {}", ui::sanitize_line(&response.id));
+        println!("Name: {}", ui::sanitize_line(&response.canonical_name));
         println!("Mentions: {}", response.mention_count);
 
         if let Some(first_seen) = &response.first_seen {
-            println!("First seen: {}", first_seen);
+            println!("First seen: {}", ui::sanitize_line(first_seen));
         }
         if let Some(last_seen) = &response.last_seen {
-            println!("Last seen: {}", last_seen);
+            println!("Last seen: {}", ui::sanitize_line(last_seen));
         }
 
         println!();
@@ -117,7 +117,7 @@ pub fn regenerate(
             entity_id
         ));
         println!("\nUpdated entity:");
-        println!("  Name: {}", response.canonical_name);
+        println!("  Name: {}", ui::sanitize_line(&response.canonical_name));
         println!("  Mentions: {}", response.mention_count);
         println!("  Observations: {}", response.observations.len());
     } else {

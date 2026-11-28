@@ -161,19 +161,27 @@ pub fn list(
 
                         println!(
                             "  {} {}",
-                            ui::gradient(&format!("[{}]", fact_type.to_uppercase()), type_t),
-                            ui::dim(&item.id)
+                            ui::gradient(
+                                &format!("[{}]", ui::sanitize_line(&fact_type.to_uppercase())),
+                                type_t
+                            ),
+                            ui::dim(&ui::sanitize_line(&item.id))
                         );
 
-                        // Truncate text if too long
+                        // Truncate text if too long. Cut before escaping so an
+                        // escape is never split.
                         if !item.text.is_empty() {
                             let text_preview: String = item.text.chars().take(100).collect();
                             let ellipsis = if item.text.len() > 100 { "..." } else { "" };
-                            println!("    {}{}", text_preview, ellipsis);
+                            println!("    {}{}", ui::sanitize_line(&text_preview), ellipsis);
                         }
 
                         if let Some(doc_id) = item.document_id.as_deref() {
-                            println!("    {} {}", ui::dim("doc:"), ui::dim(doc_id));
+                            println!(
+                                "    {} {}",
+                                ui::dim("doc:"),
+                                ui::dim(&ui::sanitize_line(doc_id))
+                            );
                         }
                         println!();
                     }
@@ -229,32 +237,32 @@ pub fn get(
                 println!(
                     "  {} {}",
                     ui::dim("Type:"),
-                    ui::gradient(&fact_type.to_uppercase(), type_t)
+                    ui::gradient(&ui::sanitize_line(&fact_type.to_uppercase()), type_t)
                 );
-                println!("  {} {}", ui::dim("ID:"), result.id);
+                println!("  {} {}", ui::dim("ID:"), ui::sanitize_line(&result.id));
 
                 if let Some(doc_id) = &result.document_id {
-                    println!("  {} {}", ui::dim("Document:"), doc_id);
+                    println!("  {} {}", ui::dim("Document:"), ui::sanitize_line(doc_id));
                 }
 
                 if let Some(context) = &result.context {
-                    println!("  {} {}", ui::dim("Context:"), context);
+                    println!("  {} {}", ui::dim("Context:"), ui::sanitize_line(context));
                 }
 
                 println!();
                 println!("{}", ui::gradient_text("─── Content ───"));
                 println!();
-                println!("{}", result.text);
+                println!("{}", ui::sanitize(&result.text));
 
                 // Show temporal info if available
                 if result.occurred_start.is_some() || result.occurred_end.is_some() {
                     println!();
                     println!("{}", ui::gradient_text("─── Temporal ───"));
                     if let Some(start) = &result.occurred_start {
-                        println!("  {} {}", ui::dim("Start:"), start);
+                        println!("  {} {}", ui::dim("Start:"), ui::sanitize_line(start));
                     }
                     if let Some(end) = &result.occurred_end {
-                        println!("  {} {}", ui::dim("End:"), end);
+                        println!("  {} {}", ui::dim("End:"), ui::sanitize_line(end));
                     }
                 }
 
@@ -264,7 +272,7 @@ pub fn get(
                         println!();
                         println!("{}", ui::gradient_text("─── Entities ───"));
                         for entity in entities {
-                            println!("  • {}", entity);
+                            println!("  • {}", ui::sanitize_line(entity));
                         }
                     }
                 }
@@ -274,6 +282,7 @@ pub fn get(
                     if !tags.is_empty() {
                         println!();
                         println!("{}", ui::gradient_text("─── Tags ───"));
+                        let tags: Vec<_> = tags.iter().map(|t| ui::sanitize_line(t)).collect();
                         println!("  {}", tags.join(", "));
                     }
                 }

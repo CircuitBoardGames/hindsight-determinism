@@ -46,7 +46,7 @@ pub fn list(
                         let t = i as f32 / result.items.len().max(1) as f32;
                         println!(
                             "  {} {}",
-                            ui::gradient(&tag.tag, t),
+                            ui::gradient(&ui::sanitize_line(&tag.tag), t),
                             ui::dim(&format!("({})", tag.count))
                         );
                     }

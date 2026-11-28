@@ -453,11 +453,12 @@ pub fn graph(
                         // `node["id"]`) read the envelope, so this always printed
                         // "unknown [unknown]" with no text.
                         let data = &node.data;
-                        println!("  {}", ui::dim(&data.id));
+                        // Node id and text are memory content: untrusted.
+                        println!("  {}", ui::dim(&ui::sanitize_line(&data.id)));
                         if !data.text.is_empty() {
                             let preview: String = data.text.chars().take(60).collect();
                             let ellipsis = if data.text.len() > 60 { "..." } else { "" };
-                            println!("    {}{}", preview, ellipsis);
+                            println!("    {}{}", ui::sanitize_line(&preview), ellipsis);
                         }
                     }
                     if result.nodes.len() > 5 {

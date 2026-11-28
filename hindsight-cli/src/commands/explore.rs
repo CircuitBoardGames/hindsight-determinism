@@ -1,4 +1,5 @@
 use crate::api::{ApiClient, RecallRequest, ReflectRequest};
+use crate::ui::{sanitize, sanitize_line};
 use anyhow::Result;
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
@@ -1000,9 +1001,14 @@ fn render_memories(f: &mut Frame, app: &mut App, area: Rect) {
             .and_then(|v| v.as_str())
             .unwrap_or("unknown");
 
+        // Memory content is untrusted: ratatui writes a control character into
+        // a cell as-is, so the terminal would act on it. See `ui::sanitize`.
         let metadata_text = format!(
             "Type: {}\nMentioned At: {}\nOccurred: {} to {}",
-            mem_type, mentioned_at, occurred_start, occurred_end
+            sanitize_line(mem_type),
+            sanitize_line(mentioned_at),
+            sanitize_line(occurred_start),
+            sanitize_line(occurred_end)
         );
 
         let metadata = Paragraph::new(metadata_text)
@@ -1021,7 +1027,7 @@ fn render_memories(f: &mut Frame, app: &mut App, area: Rect) {
             .and_then(|v| v.as_str())
             .unwrap_or("No text available");
 
-        let content_widget = Paragraph::new(text)
+        let content_widget = Paragraph::new(sanitize(text).into_owned())
             .block(
                 Block::default()
                     .borders(Borders::ALL)
@@ -1076,7 +1082,10 @@ fn render_memories(f: &mut Frame, app: &mut App, area: Rect) {
 
             let content = format!(
                 "{:<10} {:<18} {:<18} {}",
-                mem_type, mentioned, occurred, scrolled_text
+                sanitize_line(mem_type),
+                sanitize_line(mentioned),
+                sanitize_line(occurred),
+                sanitize_line(&scrolled_text)
             );
             items.push(ListItem::new(content).style(Style::default().fg(Color::White)));
         }
@@ -1113,11 +1122,11 @@ fn render_entities(f: &mut Frame, app: &mut App, area: Rect) {
             .unwrap_or("unknown");
         let metadata_text = format!(
             "Name: {}\nType: {}\nMentions: {}\nFirst Seen: {}\nLast Seen: {}",
-            entity.canonical_name,
-            entity_type,
+            sanitize_line(&entity.canonical_name),
+            sanitize_line(entity_type),
             entity.mention_count,
-            entity.first_seen.as_deref().unwrap_or("unknown"),
-            entity.last_seen.as_deref().unwrap_or("unknown")
+            sanitize_line(entity.first_seen.as_deref().unwrap_or("unknown")),
+            sanitize_line(entity.last_seen.as_deref().unwrap_or("unknown"))
         );
 
         let metadata = Paragraph::new(metadata_text)
@@ -1154,7 +1163,12 @@ fn render_entities(f: &mut Frame, app: &mut App, area: Rect) {
                 .unwrap_or("unknown");
             let mentions = entity.mention_count;
 
-            let content = format!("{:<40} {:<15} {:<10}", scrolled_name, entity_type, mentions);
+            let content = format!(
+                "{:<40} {:<15} {:<10}",
+                sanitize_line(&scrolled_name),
+                sanitize_line(entity_type),
+                mentions
+            );
             items.push(ListItem::new(content).style(Style::default().fg(Color::White)));
         }
 
@@ -1368,7 +1382,10 @@ fn render_query(f: &mut Frame, app: &mut App, area: Rect) {
 
                 let metadata_text = format!(
                     "Type: {}\nMentioned At: {}\nOccurred: {} to {}",
-                    mem_type, mentioned_at, occurred_start, occurred_end
+                    sanitize_line(mem_type),
+                    sanitize_line(mentioned_at),
+                    sanitize_line(occurred_start),
+                    sanitize_line(occurred_end)
                 );
 
                 let metadata = Paragraph::new(metadata_text)
@@ -1382,7 +1399,7 @@ fn render_query(f: &mut Frame, app: &mut App, area: Rect) {
                 f.render_widget(metadata, recall_chunks[0]);
 
                 // Full text content
-                let content_widget = Paragraph::new(result.text.as_str())
+                let content_widget = Paragraph::new(sanitize(&result.text).into_owned())
                     .block(
                         Block::default()
                             .borders(Borders::ALL)
@@ -1428,7 +1445,10 @@ fn render_query(f: &mut Frame, app: &mut App, area: Rect) {
 
                     let content = format!(
                         "{:<10} {:<18} {:<18} {}",
-                        mem_type, occurred_start, occurred_end, scrolled_text
+                        sanitize_line(mem_type),
+                        sanitize_line(occurred_start),
+                        sanitize_line(occurred_end),
+                        sanitize_line(&scrolled_text)
                     );
                     items.push(ListItem::new(content).style(Style::default().fg(Color::White)));
                 }
@@ -1455,7 +1475,8 @@ fn render_query(f: &mut Frame, app: &mut App, area: Rect) {
                 app.query_response.as_str()
             };
 
-            let response = Paragraph::new(response_text)
+            // Synthesized from the bank's memories, so it can carry their content.
+            let response = Paragraph::new(sanitize(response_text).into_owned())
                 .style(Style::default().fg(Color::White))
                 .block(
                     Block::default()
