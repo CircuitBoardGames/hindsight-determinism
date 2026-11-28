@@ -46,10 +46,12 @@ pub fn list(
                     "Documents for bank '{}' (total: {})",
                     agent_id, docs_response.total
                 ));
+                // Document ids and fields come from the server and the id is chosen by
+                // whoever retained the document: escape them (see `ui::sanitize`).
                 for doc in &docs_response.items {
-                    println!("\n  Document ID: {}", doc.id);
-                    println!("    Created: {}", doc.created_at);
-                    println!("    Updated: {}", doc.updated_at);
+                    println!("\n  Document ID: {}", ui::sanitize_line(&doc.id));
+                    println!("    Created: {}", ui::sanitize_line(&doc.created_at));
+                    println!("    Updated: {}", ui::sanitize_line(&doc.updated_at));
                     println!("    Text Length: {}", doc.text_length);
                     println!("    Memory Units: {}", doc.memory_unit_count);
                 }
@@ -125,14 +127,18 @@ fn list_with_date(
 
         // Show documents grouped by date (reverse order - newest first)
         for (date_str, docs) in by_date.iter().rev() {
-            println!("  {} ({} documents)", date_str, docs.len());
+            println!(
+                "  {} ({} documents)",
+                ui::sanitize_line(date_str),
+                docs.len()
+            );
             for doc in docs {
                 let id = doc.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
                 let mem_count = doc
                     .get("memory_unit_count")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0);
-                println!("    - {} ({} memories)", id, mem_count);
+                println!("    - {} ({} memories)", ui::sanitize_line(id), mem_count);
             }
             println!();
         }
@@ -217,14 +223,17 @@ pub fn get(
     match response {
         Ok(doc) => {
             if output_format == OutputFormat::Pretty {
-                ui::print_info(&format!("Document: {}", doc.id));
-                println!("  Bank ID: {}", doc.bank_id);
-                println!("  Created: {}", doc.created_at);
-                println!("  Updated: {}", doc.updated_at);
+                // The body is stored as it was retained (agent-authored, untrusted) and the
+                // id is chosen by the retainer: a terminal would run an escape sequence in
+                // either. Escape them; the body keeps its line breaks.
+                ui::print_info(&format!("Document: {}", ui::sanitize_line(&doc.id)));
+                println!("  Bank ID: {}", ui::sanitize_line(&doc.bank_id));
+                println!("  Created: {}", ui::sanitize_line(&doc.created_at));
+                println!("  Updated: {}", ui::sanitize_line(&doc.updated_at));
                 println!("  Memory Units: {}", doc.memory_unit_count);
                 println!(
                     "\n  Text:\n{}",
-                    doc.original_text.as_deref().unwrap_or("(not stored)")
+                    ui::sanitize(doc.original_text.as_deref().unwrap_or("(not stored)"))
                 );
             } else {
                 output::print_output(&doc, output_format)?;
@@ -300,9 +309,10 @@ pub fn update(
     if output_format == OutputFormat::Pretty {
         ui::print_success(&format!("Document '{}' updated", document_id));
         let json = serde_json::to_value(&result)?;
+        // JSON rendered for a person is escaped too: serde_json passes DEL and C1.
         println!(
             "  {}",
-            serde_json::to_string_pretty(&json).unwrap_or_default()
+            ui::sanitize(&serde_json::to_string_pretty(&json).unwrap_or_default())
         );
     } else {
         output::print_output(&result, output_format)?;

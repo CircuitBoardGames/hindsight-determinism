@@ -575,7 +575,8 @@ impl App {
                                     let doc_map: Map<String, Value> =
                                         serde_json::from_value(serde_json::to_value(full_doc)?)?;
                                     self.viewing_document = Some(doc_map);
-                                    self.status_message = format!("Viewing document: {}", doc_id);
+                                    self.status_message =
+                                        format!("Viewing document: {}", sanitize_line(doc_id));
                                 }
                                 Err(e) => {
                                     self.error_message = format!("Failed to load document: {}", e);
@@ -649,7 +650,8 @@ impl App {
                     if !doc_id.is_empty() {
                         match self.client.delete_document(bank_id, doc_id, false) {
                             Ok(_) => {
-                                self.status_message = format!("Deleted document: {}", doc_id);
+                                self.status_message =
+                                    format!("Deleted document: {}", sanitize_line(doc_id));
                                 self.refresh()?;
                             }
                             Err(e) => {
@@ -1213,9 +1215,13 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
             .and_then(|v| v.as_str())
             .unwrap_or("unknown");
 
+        // Document fields and body are server-returned and agent-authored; a
+        // Paragraph writes a cell as-is, so the terminal would act on it.
         let metadata_text = format!(
             "ID: {}\nType: {}\nCreated: {}\n",
-            doc_id, content_type, created_at
+            sanitize_line(doc_id),
+            sanitize_line(content_type),
+            sanitize_line(created_at)
         );
 
         let metadata = Paragraph::new(metadata_text)
@@ -1234,7 +1240,7 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
             .and_then(|v| v.as_str())
             .unwrap_or("No content available");
 
-        let content_widget = Paragraph::new(content)
+        let content_widget = Paragraph::new(sanitize(content).into_owned())
             .block(
                 Block::default()
                     .borders(Borders::ALL)
@@ -1270,7 +1276,12 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
                 .and_then(|s| s.split('T').next())
                 .unwrap_or("unknown");
 
-            let content = format!("{:<40} {:<20} {}", scrolled_id, content_type, created);
+            let content = format!(
+                "{:<40} {:<20} {}",
+                sanitize_line(&scrolled_id),
+                sanitize_line(content_type),
+                sanitize_line(created)
+            );
             items.push(ListItem::new(content).style(Style::default().fg(Color::White)));
         }
 

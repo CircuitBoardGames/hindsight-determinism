@@ -295,3 +295,62 @@ fn json_output_is_unchanged() {
     let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
     assert_eq!(parsed["text"], format!("raw{OSC52}"));
 }
+
+/// A document body is retained verbatim from agent-authored input (ticket #30).
+fn document_body() -> serde_json::Value {
+    serde_json::json!({
+        "id": OSC52,
+        "bank_id": HYPERLINK,
+        "content_hash": null,
+        "created_at": format!("2024-01-01T00:00:00{TAG}"),
+        "updated_at": SPOOF,
+        "memory_unit_count": 1,
+        "original_text": format!("Body{OSC52}{HYPERLINK}\nsecond line{SPOOF}"),
+        "tags": [TAG],
+    })
+}
+
+#[test]
+fn document_get_neutralizes_control_sequences() {
+    let stdout = run(document_body(), &["document", "get", "bank", "doc-1"]);
+    assert_neutralized(&stdout);
+    assert!(stdout.contains("Body"));
+    // The body is multi-line text and keeps its real line breaks.
+    assert!(stdout.contains("\nsecond line"));
+}
+
+fn document_list_body() -> serde_json::Value {
+    let item = serde_json::json!({
+        "id": format!("doc{OSC52}{TAG}"),
+        "bank_id": HYPERLINK,
+        "content_hash": null,
+        "created_at": format!("2024-01-01T00:00:00{TAG}"),
+        "updated_at": SPOOF,
+        "memory_unit_count": 1,
+        "text_length": 10,
+        "tags": [TAG],
+    });
+    serde_json::json!({ "items": [item], "limit": 100, "offset": 0, "total": 1 })
+}
+
+#[test]
+fn document_list_neutralizes_control_sequences() {
+    assert_neutralized(&run(document_list_body(), &["document", "list", "bank"]));
+}
+
+#[test]
+fn document_list_by_date_neutralizes_control_sequences() {
+    // The date-grouped listing prints the id and the date taken from created_at.
+    let args = ["document", "list", "bank", "--date", "all"];
+    assert_neutralized(&run(document_list_body(), &args));
+}
+
+#[test]
+fn document_json_output_is_unchanged() {
+    let stdout = run(
+        document_body(),
+        &["document", "get", "bank", "doc-1", "-o", "json"],
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert_eq!(parsed["original_text"], document_body()["original_text"]);
+}
