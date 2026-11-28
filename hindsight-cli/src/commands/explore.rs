@@ -827,12 +827,19 @@ fn render_control_bar(f: &mut Frame, app: &App, area: Rect) {
         ])
         .split(area);
 
-    // Left: Context info
+    // Left: Context info. The bank id is the one picked from the server's bank list:
+    // escape it (see `ui::sanitize`).
     let context_info = match &app.view {
         View::Banks => "Context: Banks List".to_string(),
-        View::Memories(bank_id) => format!("Context: Memories\nBank: {}", bank_id),
-        View::Entities(bank_id) => format!("Context: Entities\nBank: {}", bank_id),
-        View::Documents(bank_id) => format!("Context: Documents\nBank: {}", bank_id),
+        View::Memories(bank_id) => {
+            format!("Context: Memories\nBank: {}", sanitize_line(bank_id))
+        }
+        View::Entities(bank_id) => {
+            format!("Context: Entities\nBank: {}", sanitize_line(bank_id))
+        }
+        View::Documents(bank_id) => {
+            format!("Context: Documents\nBank: {}", sanitize_line(bank_id))
+        }
         View::Query(_bank_id) => {
             let mode = match app.query_mode {
                 QueryMode::Recall => "Recall",
@@ -899,7 +906,8 @@ fn render_control_bar(f: &mut Frame, app: &App, area: Rect) {
 
 fn render_header(f: &mut Frame, app: &App, area: Rect) {
     let bank_info = if let Some(bank_id) = app.view.bank_id() {
-        format!(" [{}]", bank_id)
+        // Picked from the server's bank list: escape it.
+        format!(" [{}]", sanitize_line(bank_id))
     } else {
         String::new()
     };
@@ -919,14 +927,16 @@ fn render_header(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_footer(f: &mut Frame, app: &App, area: Rect) {
-    // Simple status line only (shortcuts are now at the top, no border)
+    // Simple status line only (shortcuts are now at the top, no border).
+    // Both messages can carry server text (an error body, an id), and the footer is one
+    // line: escape them here, once, for every place that sets them.
     let status_line = if !app.error_message.is_empty() {
         Line::from(vec![
             Span::styled(
                 " Error: ",
                 Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
             ),
-            Span::raw(&app.error_message),
+            Span::raw(sanitize_line(&app.error_message).into_owned()),
         ])
     } else if app.loading {
         Line::from(Span::styled(
@@ -936,7 +946,10 @@ fn render_footer(f: &mut Frame, app: &App, area: Rect) {
     } else if !app.status_message.is_empty() {
         Line::from(vec![
             Span::raw(" "),
-            Span::styled(&app.status_message, Style::default().fg(BRAND_MID)),
+            Span::styled(
+                sanitize_line(&app.status_message).into_owned(),
+                Style::default().fg(BRAND_MID),
+            ),
         ])
     } else {
         Line::from("")
@@ -956,7 +969,8 @@ fn render_banks(f: &mut Frame, app: &mut App, area: Rect) {
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Unnamed");
-            let content = format!("{} - {}", bank.bank_id, name);
+            // Bank ids and names are server-returned: escape them.
+            let content = format!("{} - {}", sanitize_line(&bank.bank_id), sanitize_line(name));
             ListItem::new(content).style(Style::default().fg(Color::White))
         })
         .collect();
@@ -1724,7 +1738,8 @@ pub fn run(client: &ApiClient) -> Result<()> {
     terminal.show_cursor()?;
 
     if let Err(err) = res {
-        println!("Error: {:?}", err);
+        // The error can quote the server's response body.
+        println!("Error: {}", sanitize(&format!("{:?}", err)));
     }
 
     Ok(())
@@ -1733,6 +1748,97 @@ pub fn run(client: &ApiClient) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everything the panes drew, as one string.
+    fn drawn(terminal: &Terminal<ratatui::backend::TestBackend>) -> String {
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    fn assert_escaped(screen: &str) {
+        for c in screen.chars() {
+            let bidi = matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            assert!(
+                !(c.is_control() || bidi),
+                "raw control character U+{:04X} drawn:\n{screen:?}",
+                c as u32
+            );
+        }
+        assert!(
+            screen.contains("\\u{1b}"),
+            "escaped form should be shown:\n{screen}"
+        );
+    }
+
+    #[test]
+    fn header_footer_context_and_bank_list_escape_server_text() {
+        // A bank id and an error body as the server could return them (ticket #40).
+        let raw = "bank\u{1b}]52;c;eA==\u{7}\u{9b}2J\u{202e}\nforged";
+        let client = ApiClient::new("http://127.0.0.1:9".to_string(), None).unwrap();
+        let mut app = App::new(client);
+        app.view = View::Memories(raw.to_string());
+        app.error_message = format!("Error: {raw}");
+
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(220, 9)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_header(f, &app, Rect { height: 3, ..area });
+                render_control_bar(
+                    f,
+                    &app,
+                    Rect {
+                        y: 3,
+                        height: 5,
+                        ..area
+                    },
+                );
+                render_footer(
+                    f,
+                    &app,
+                    Rect {
+                        y: 8,
+                        height: 1,
+                        ..area
+                    },
+                );
+            })
+            .unwrap();
+        assert_escaped(&drawn(&terminal));
+
+        // The bank list and the status line.
+        app.view = View::Banks;
+        app.error_message.clear();
+        app.status_message = format!("Viewing {raw}");
+        app.banks = vec![serde_json::from_value(serde_json::json!({
+            "bank_id": raw,
+            "name": raw,
+            "disposition": { "empathy": 3, "literalism": 3, "skepticism": 3 },
+        }))
+        .unwrap()];
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(220, 6)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_banks(f, &mut app, Rect { height: 5, ..area });
+                render_footer(
+                    f,
+                    &app,
+                    Rect {
+                        y: 5,
+                        height: 1,
+                        ..area
+                    },
+                );
+            })
+            .unwrap();
+        assert_escaped(&drawn(&terminal));
+    }
 
     #[test]
     fn headered_selection_maps_visible_rows_to_data_indices() {

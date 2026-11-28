@@ -30,16 +30,34 @@ pub fn get(
             if output_format == OutputFormat::Pretty {
                 ui::print_section_header(&format!("Chunk: {}", chunk_id));
 
-                println!("  {} {}", ui::dim("ID:"), result.chunk_id);
+                // Chunk text is retained verbatim from agent-authored input and the ids are
+                // server-returned: escape them (see `ui::sanitize`). The text keeps its lines.
+                println!(
+                    "  {} {}",
+                    ui::dim("ID:"),
+                    ui::sanitize_line(&result.chunk_id)
+                );
                 println!("  {} {}", ui::dim("Index:"), result.chunk_index);
-                println!("  {} {}", ui::dim("Document:"), result.document_id);
-                println!("  {} {}", ui::dim("Bank:"), result.bank_id);
-                println!("  {} {}", ui::dim("Created:"), result.created_at);
+                println!(
+                    "  {} {}",
+                    ui::dim("Document:"),
+                    ui::sanitize_line(&result.document_id)
+                );
+                println!(
+                    "  {} {}",
+                    ui::dim("Bank:"),
+                    ui::sanitize_line(&result.bank_id)
+                );
+                println!(
+                    "  {} {}",
+                    ui::dim("Created:"),
+                    ui::sanitize_line(&result.created_at)
+                );
 
                 println!();
                 println!("{}", ui::gradient_text("─── Content ───"));
                 println!();
-                println!("{}", result.chunk_text);
+                println!("{}", ui::sanitize(&result.chunk_text));
 
                 println!();
             } else {

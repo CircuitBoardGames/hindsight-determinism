@@ -39,26 +39,29 @@ pub fn health(client: &ApiClient, verbose: bool, output_format: OutputFormat) ->
                         version: None,
                     });
 
+                // Every field below is server-returned: escape it (see `ui::sanitize`).
+                let status = ui::sanitize_line(&result.status);
                 let status_str = if result.status == "healthy" {
-                    ui::gradient_start(&result.status)
+                    ui::gradient_start(&status)
                 } else {
-                    ui::gradient_end(&result.status)
+                    ui::gradient_end(&status)
                 };
 
                 ui::print_section_header("Health Check");
                 println!("  {} {}", ui::dim("Status:"), status_str);
 
                 if let Some(db_status) = &result.database {
+                    let db = ui::sanitize_line(db_status);
                     let db_str = if db_status == "connected" {
-                        ui::gradient_start(db_status)
+                        ui::gradient_start(&db)
                     } else {
-                        ui::gradient_end(db_status)
+                        ui::gradient_end(&db)
                     };
                     println!("  {} {}", ui::dim("Database:"), db_str);
                 }
 
                 if let Some(version) = &result.version {
-                    println!("  {} {}", ui::dim("Version:"), version);
+                    println!("  {} {}", ui::dim("Version:"), ui::sanitize_line(version));
                 }
 
                 println!();
@@ -89,7 +92,11 @@ pub fn version(client: &ApiClient, verbose: bool, output_format: OutputFormat) -
         Ok(result) => {
             if output_format == OutputFormat::Pretty {
                 ui::print_section_header("API Version");
-                println!("  {} {}", ui::dim("Version:"), result.api_version);
+                println!(
+                    "  {} {}",
+                    ui::dim("Version:"),
+                    ui::sanitize_line(&result.api_version)
+                );
 
                 println!();
                 println!("  {}", ui::dim("Features:"));
@@ -148,7 +155,8 @@ pub fn metrics(client: &ApiClient, verbose: bool, output_format: OutputFormat) -
         Ok(result) => {
             if output_format == OutputFormat::Pretty {
                 ui::print_section_header("Prometheus Metrics");
-                println!("{}", result);
+                // The metrics text is the server's, multi-line: escape it.
+                println!("{}", ui::sanitize(&result.to_string()));
             } else {
                 // For JSON/YAML, wrap in an object
                 let wrapped = serde_json::json!({ "metrics": result });

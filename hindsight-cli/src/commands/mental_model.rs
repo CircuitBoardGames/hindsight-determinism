@@ -216,18 +216,21 @@ pub fn list(
                 if result.items.is_empty() {
                     println!("  {}", ui::dim("No mental models found."));
                 } else {
+                    // Mental model ids, names and content are server-returned and the
+                    // content is synthesized from agent-authored memories: escape them
+                    // (see `ui::sanitize`). The preview stays on its row.
                     for mental_model in &result.items {
                         println!(
                             "  {} {}",
-                            ui::gradient_start(&mental_model.id),
-                            mental_model.name
+                            ui::gradient_start(&ui::sanitize_line(&mental_model.id)),
+                            ui::sanitize_line(&mental_model.name)
                         );
 
                         // Show content preview
                         if let Some(ref content) = mental_model.content {
                             let preview: String = content.chars().take(80).collect();
                             let ellipsis = if content.len() > 80 { "..." } else { "" };
-                            println!("    {}{}", ui::dim(&preview), ellipsis);
+                            println!("    {}{}", ui::dim(&ui::sanitize_line(&preview)), ellipsis);
                         }
 
                         println!();
@@ -335,7 +338,7 @@ pub fn create(
             if output_format == OutputFormat::Pretty {
                 ui::print_success(&format!(
                     "Mental model created, operation_id: {}",
-                    result.operation_id
+                    ui::sanitize_line(&result.operation_id)
                 ));
             } else {
                 output::print_output(&result, output_format)?;
@@ -503,9 +506,13 @@ pub fn refresh(
             if output_format == OutputFormat::Pretty {
                 ui::print_success(&format!(
                     "Mental model refresh submitted. Operation ID: {}",
-                    operation.operation_id
+                    ui::sanitize_line(&operation.operation_id)
                 ));
-                println!("  {} {}", ui::dim("Status:"), operation.status);
+                println!(
+                    "  {} {}",
+                    ui::dim("Status:"),
+                    ui::sanitize_line(&operation.status)
+                );
                 println!();
                 println!(
                     "{}",
@@ -568,15 +575,17 @@ pub fn dry_run_refresh(
             }
             println!("  {} {}", ui::dim("Outcome:"), result.outcome);
             println!("  {} {}", ui::dim("Would save:"), result.would_persist);
+            // The fact-type keys, the warnings and the diff are server text; the diff
+            // quotes the synthesized content. Escape them (see `ui::sanitize`).
             println!(
                 "  {} {}",
                 ui::dim("Retrieved:"),
-                format_counts(&result.facts.retrieved)
+                ui::sanitize_line(&format_counts(&result.facts.retrieved))
             );
             println!(
                 "  {} {}",
                 ui::dim("Used:"),
-                format_counts(&result.facts.used)
+                ui::sanitize_line(&format_counts(&result.facts.used))
             );
             if let Some(ops) = &result.delta_operations {
                 println!(
@@ -590,14 +599,14 @@ pub fn dry_run_refresh(
 
             for warning in &result.warnings {
                 println!();
-                ui::print_warning(warning);
+                ui::print_warning(&ui::sanitize_line(warning));
             }
 
             println!();
             if result.diff.is_empty() {
                 println!("{}", ui::dim("No content change."));
             } else {
-                println!("{}", result.diff);
+                println!("{}", ui::sanitize(&result.diff));
             }
             println!();
             println!(
@@ -661,13 +670,19 @@ pub fn history(
                                 .get("previous_content")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("(none)");
-                            println!("  {} {}", ui::dim("Changed at:"), changed_at);
+                            // History entries are server-returned; the previous content
+                            // is synthesized text. Escape them, one line each.
+                            println!(
+                                "  {} {}",
+                                ui::dim("Changed at:"),
+                                ui::sanitize_line(changed_at)
+                            );
                             let preview: String = previous.chars().take(80).collect();
                             let ellipsis = if previous.len() > 80 { "..." } else { "" };
                             println!(
                                 "  {} {}{}",
                                 ui::dim("Previous:"),
-                                ui::dim(&preview),
+                                ui::dim(&ui::sanitize_line(&preview)),
                                 ellipsis
                             );
                             println!();
@@ -684,23 +699,30 @@ pub fn history(
 }
 
 // Helper function to print mental model details
+///
+/// Every field is server-returned and the content is synthesized from agent-authored
+/// memories, so all of it is escaped (see `ui::sanitize`); the content keeps its lines.
 fn print_mental_model_detail(mental_model: &types::MentalModelResponse) {
-    ui::print_section_header(&mental_model.name);
+    ui::print_section_header(&ui::sanitize_line(&mental_model.name));
 
     println!(
         "  {} {}",
         ui::dim("ID:"),
-        ui::gradient_start(&mental_model.id)
+        ui::gradient_start(&ui::sanitize_line(&mental_model.id))
     );
     if let Some(ref source_query) = mental_model.source_query {
-        println!("  {} {}", ui::dim("Source Query:"), source_query);
+        println!(
+            "  {} {}",
+            ui::dim("Source Query:"),
+            ui::sanitize_line(source_query)
+        );
     }
 
     if let Some(ref content) = mental_model.content {
         println!();
         println!("{}", ui::gradient_text("─── Content ───"));
         println!();
-        println!("{}", content);
+        println!("{}", ui::sanitize(content));
         println!();
     }
 }

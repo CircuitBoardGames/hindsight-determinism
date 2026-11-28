@@ -23,8 +23,9 @@ pub fn list(client: &ApiClient, verbose: bool, output_format: OutputFormat) -> R
                     ui::print_warning("No banks found");
                 } else {
                     ui::print_info(&format!("Found {} bank(s)", banks_list.len()));
+                    // Bank ids are server-returned: escape them (see `ui::sanitize`).
                     for bank in &banks_list {
-                        println!("  - {}", bank.bank_id);
+                        println!("  - {}", ui::sanitize_line(&bank.bank_id));
                     }
                 }
             } else {
@@ -136,6 +137,7 @@ pub fn stats(
                 );
                 println!();
 
+                // The type names below are the server's map keys: escape them.
                 println!("{}", ui::gradient_text("─── Memory Units by Type ───"));
                 let mut fact_types: Vec<_> = stats.nodes_by_fact_type.iter().collect();
                 fact_types.sort_by_key(|(k, _)| *k);
@@ -143,7 +145,7 @@ pub fn stats(
                     let t = i as f32 / fact_types.len().max(1) as f32;
                     println!(
                         "  {:<10} {}",
-                        fact_type,
+                        ui::sanitize_line(fact_type),
                         ui::gradient(&count.to_string(), t)
                     );
                 }
@@ -156,7 +158,7 @@ pub fn stats(
                     let t = i as f32 / link_types.len().max(1) as f32;
                     println!(
                         "  {:<10} {}",
-                        link_type,
+                        ui::sanitize_line(link_type),
                         ui::gradient(&count.to_string(), t)
                     );
                 }
@@ -169,7 +171,7 @@ pub fn stats(
                     let t = i as f32 / fact_type_links.len().max(1) as f32;
                     println!(
                         "  {:<10} {}",
-                        fact_type,
+                        ui::sanitize_line(fact_type),
                         ui::gradient(&count.to_string(), t)
                     );
                 }
@@ -180,11 +182,15 @@ pub fn stats(
                     let mut fact_types: Vec<_> = stats.links_breakdown.iter().collect();
                     fact_types.sort_by_key(|(k, _)| *k);
                     for (fact_type, link_types) in fact_types {
-                        println!("  {}", fact_type);
+                        println!("  {}", ui::sanitize_line(fact_type));
                         let mut sorted_links: Vec<_> = link_types.iter().collect();
                         sorted_links.sort_by_key(|(k, _)| *k);
                         for (link_type, count) in sorted_links {
-                            println!("    {:<10} {}", ui::dim(link_type), count);
+                            println!(
+                                "    {:<10} {}",
+                                ui::dim(&ui::sanitize_line(link_type)),
+                                count
+                            );
                         }
                     }
                     println!();
@@ -230,7 +236,10 @@ pub fn update_name(
     match response {
         Ok(profile) => {
             if output_format == OutputFormat::Pretty {
-                ui::print_success(&format!("Bank name updated to '{}'", profile.name));
+                ui::print_success(&format!(
+                    "Bank name updated to '{}'",
+                    ui::sanitize_line(&profile.name)
+                ));
             } else {
                 output::print_output(&profile, output_format)?;
             }
@@ -265,7 +274,7 @@ pub fn mission(
             if output_format == OutputFormat::Pretty {
                 ui::print_success("Mission updated successfully");
                 println!();
-                println!("{}", profile.mission);
+                println!("{}", ui::sanitize(&profile.mission));
             } else {
                 output::print_output(&profile, output_format)?;
             }
@@ -552,15 +561,19 @@ pub fn alias_list(
         if result.aliases.is_empty() {
             ui::print_info(&format!(
                 "Bank '{}' has no aliases; it is reachable only by its own id",
-                result.bank_id
+                ui::sanitize_line(&result.bank_id)
             ));
         } else {
-            println!("Aliases that also reach '{}':", result.bank_id);
+            // The bank id and the aliases are server-returned: escape them.
+            println!(
+                "Aliases that also reach '{}':",
+                ui::sanitize_line(&result.bank_id)
+            );
             for entry in &result.aliases {
                 // Marked rather than listed separately: the primary one is still an
                 // ordinary alias, it is just the one the UI shows in place of the id.
                 let marker = if entry.primary { "  (shown)" } else { "" };
-                println!("  {}{}", entry.alias, marker);
+                println!("  {}{}", ui::sanitize_line(&entry.alias), marker);
             }
         }
     } else {
@@ -580,7 +593,11 @@ pub fn alias_add(
     let result = client.create_bank_alias(bank_id, alias, verbose)?;
 
     if output_format == OutputFormat::Pretty {
-        ui::print_success(&format!("'{}' now reaches bank '{}'", alias, result.bank_id));
+        ui::print_success(&format!(
+            "'{}' now reaches bank '{}'",
+            alias,
+            ui::sanitize_line(&result.bank_id)
+        ));
     } else {
         output::print_output(&result, output_format)?;
     }
@@ -603,12 +620,16 @@ pub fn alias_primary(
         // cosmetic, and an operator reading this needs to know the id everything
         // else still uses.
         if primary {
+            let bank = ui::sanitize_line(&result.bank_id);
             ui::print_success(&format!(
                 "Bank '{}' is now shown as '{}' (its id is still '{}')",
-                result.bank_id, alias, result.bank_id
+                bank, alias, bank
             ));
         } else {
-            ui::print_success(&format!("Bank '{}' is shown under its own id again", result.bank_id));
+            ui::print_success(&format!(
+                "Bank '{}' is shown under its own id again",
+                ui::sanitize_line(&result.bank_id)
+            ));
         }
     } else {
         output::print_output(&result, output_format)?;
@@ -643,7 +664,8 @@ pub fn alias_remove(
     if output_format == OutputFormat::Pretty {
         ui::print_success(&format!(
             "'{}' no longer reaches bank '{}'",
-            alias, result.bank_id
+            alias,
+            ui::sanitize_line(&result.bank_id)
         ));
     } else {
         output::print_output(&result, output_format)?;
@@ -866,14 +888,15 @@ pub fn config(
                     if result.overrides.is_empty() {
                         println!("  (none - using defaults)");
                     } else {
+                        // Keys are server text; {:?} already escapes the values.
                         for (key, value) in result.overrides.iter() {
-                            println!("  {}: {:?}", key, value);
+                            println!("  {}: {:?}", ui::sanitize_line(key), value);
                         }
                     }
                 } else {
                     println!("Resolved configuration (with all overrides applied):");
                     for (key, value) in result.config.iter() {
-                        println!("  {}: {:?}", key, value);
+                        println!("  {}: {:?}", ui::sanitize_line(key), value);
                     }
                 }
             } else {
@@ -1011,7 +1034,7 @@ pub fn set_config(
                 ui::print_success(&format!("Configuration updated for bank '{}'", bank_id));
                 println!("\nUpdated overrides:");
                 for (key, value) in result.overrides.iter() {
-                    println!("  {}: {:?}", key, value);
+                    println!("  {}: {:?}", ui::sanitize_line(key), value);
                 }
             } else {
                 output::print_output(&result, output_format)?;

@@ -39,9 +39,18 @@ pub fn list(
                 } else {
                     ui::dim("disabled")
                 };
-                println!("  {} [{}] {}", ui::gradient_start(&wh.id), status, wh.url);
+                // Webhook fields are server-returned: escape them (see `ui::sanitize`).
+                println!(
+                    "  {} [{}] {}",
+                    ui::gradient_start(&ui::sanitize_line(&wh.id)),
+                    status,
+                    ui::sanitize_line(&wh.url)
+                );
                 if !wh.event_types.is_empty() {
-                    println!("    events: {}", wh.event_types.join(", "));
+                    println!(
+                        "    events: {}",
+                        ui::sanitize_line(&wh.event_types.join(", "))
+                    );
                 }
                 println!();
             }
@@ -101,9 +110,12 @@ pub fn create(
 
     let wh = response?;
     if output_format == OutputFormat::Pretty {
-        ui::print_success(&format!("Webhook '{}' created", wh.id));
-        println!("  URL: {}", wh.url);
-        println!("  Events: {}", wh.event_types.join(", "));
+        ui::print_success(&format!("Webhook '{}' created", ui::sanitize_line(&wh.id)));
+        println!("  URL: {}", ui::sanitize_line(&wh.url));
+        println!(
+            "  Events: {}",
+            ui::sanitize_line(&wh.event_types.join(", "))
+        );
     } else {
         output::print_output(&wh, output_format)?;
     }
@@ -151,7 +163,7 @@ pub fn update(
 
     let wh = response?;
     if output_format == OutputFormat::Pretty {
-        ui::print_success(&format!("Webhook '{}' updated", wh.id));
+        ui::print_success(&format!("Webhook '{}' updated", ui::sanitize_line(&wh.id)));
     } else {
         output::print_output(&wh, output_format)?;
     }
@@ -233,22 +245,28 @@ pub fn deliveries(
             println!("  {}", ui::dim("No delivery attempts recorded."));
         } else {
             for d in &result.items {
+                // Delivery fields and the recorded error are server-returned; the
+                // error can quote the receiver's response.
                 println!(
                     "  {} [{}] {} — attempts: {}",
-                    ui::gradient_start(&d.id),
-                    d.event_type,
+                    ui::gradient_start(&ui::sanitize_line(&d.id)),
+                    ui::sanitize_line(&d.event_type),
                     d.last_response_status
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| "-".to_string()),
                     d.attempts
                 );
                 if let Some(err) = &d.last_error {
-                    println!("    {} {}", ui::dim("error:"), err);
+                    println!("    {} {}", ui::dim("error:"), ui::sanitize_line(err));
                 }
             }
             if let Some(cursor) = &result.next_cursor {
                 println!();
-                println!("  {} {}", ui::dim("next cursor:"), cursor);
+                println!(
+                    "  {} {}",
+                    ui::dim("next cursor:"),
+                    ui::sanitize_line(cursor)
+                );
             }
         }
     } else {

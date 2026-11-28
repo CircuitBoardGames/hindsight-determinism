@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::output::OutputFormat;
+use crate::ui;
 use config::{resolve_config, save_config, Baseline, ConfigOverrides, MountConfig};
 
 /// Options shared by every `fs` subcommand.
@@ -211,7 +212,12 @@ fn run_loop<F: Fn(&str)>(config: &MountConfig, log: F) {
                     r.total, r.folders, r.written, r.unchanged, r.removed, reverted
                 ));
             }
-            Err(e) => log(&format!("sync failed: {}", e)),
+            // The error can quote the server's response body: escape it, on one line, before
+            // it reaches the terminal or the log that `fs logs` prints.
+            Err(e) => log(&format!(
+                "sync failed: {}",
+                ui::sanitize_line(&e.to_string())
+            )),
         }
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -373,8 +379,9 @@ fn cmd_status(
             age,
             if report.last_sync_ok { "" } else { " (FAILED)" }
         );
+        // The stored sync error can quote the server's response body.
         if let Some(err) = &report.last_error {
-            println!("Last error: {}", err);
+            println!("Last error: {}", ui::sanitize_line(err));
         }
         println!("Mirrored: {} file(s)", report.mirrored_files);
         println!(
@@ -439,8 +446,10 @@ fn cmd_logs(common: &FsCommonArgs, baseline: &Baseline) -> Result<()> {
         Ok(log) => {
             let lines: Vec<&str> = log.lines().collect();
             let start = lines.len().saturating_sub(40);
+            // The log records sync errors that quote server text, and a log written
+            // before that text was escaped may still carry it raw.
             for line in &lines[start..] {
-                println!("{}", line);
+                println!("{}", ui::sanitize_line(line));
             }
         }
         Err(_) => println!("No logs for {}.", config.dir.display()),

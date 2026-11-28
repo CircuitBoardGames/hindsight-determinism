@@ -355,8 +355,17 @@ pub fn print_success(message: &str) {
     println!("{}", gradient_start(message));
 }
 
+/// Print a one-line error to stderr. The message often carries server text (an error
+/// body, an operation's error), so it is escaped here for every caller (see
+/// [`sanitize_line`]); escaping is idempotent, so a caller that already escaped a field
+/// loses nothing.
 pub fn print_error(message: &str) {
-    eprintln!("{} {}", "error:".bright_red().bold(), message.bright_red());
+    let message = sanitize_line(message);
+    eprintln!(
+        "{} {}",
+        "error:".bright_red().bold(),
+        message.as_ref().bright_red()
+    );
 }
 
 pub fn print_warning(message: &str) {
@@ -515,17 +524,23 @@ impl From<&BankProfileResponse> for DispositionView {
 }
 
 pub fn print_disposition(profile: &DispositionView) {
-    print_section_header(&format!("Disposition: {}", profile.bank_id));
+    // The id, name and mission are server-returned and the mission is free text: escape them
+    // (see `sanitize`).
+    print_section_header(&format!("Disposition: {}", sanitize_line(&profile.bank_id)));
 
     // Print name
-    println!("{} {}", dim("Name:"), gradient_start(&profile.name));
+    println!(
+        "{} {}",
+        dim("Name:"),
+        gradient_start(&sanitize_line(&profile.name))
+    );
     println!();
 
     // Print mission if available
     if !profile.mission.is_empty() {
         println!("{}", gradient_mid("Mission:"));
         for line in profile.mission.lines() {
-            println!("{}", line);
+            println!("{}", sanitize_line(line));
         }
         println!();
     }

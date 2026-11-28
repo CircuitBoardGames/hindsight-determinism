@@ -1,5 +1,7 @@
 use colored::*;
 
+use crate::ui;
+
 pub fn handle_api_error(err: anyhow::Error, api_url: &str) -> ! {
     eprintln!("{}", format_error_message(&err, api_url));
     std::process::exit(1);
@@ -12,7 +14,14 @@ pub fn handle_api_error(err: anyhow::Error, api_url: &str) -> ! {
 /// otherwise, and `None` when there is no body at all. Every HTTP branch below
 /// surfaces this instead of discarding it: a self-explanatory server response
 /// beats generic guidance (see issues #2912, #4049).
+///
+/// The detail is server text, so it comes back escaped for the terminal on one line
+/// (see `ui::sanitize_line`): a newline in it would forge lines of this message.
 fn server_detail(err_str: &str) -> Option<String> {
+    server_detail_raw(err_str).map(|detail| ui::sanitize_line(&detail).into_owned())
+}
+
+fn server_detail_raw(err_str: &str) -> Option<String> {
     // Errors carrying a body are shaped "<what> failed (<status>): <body>" —
     // `humanize_client_error` and the hand-rolled reqwest paths both use it.
     let (head, body) = err_str.split_once("): ")?;
@@ -49,6 +58,9 @@ fn server_response_section(err_str: &str) -> String {
 
 fn format_error_message(err: &anyhow::Error, api_url: &str) -> String {
     let err_str = err.to_string();
+    // The error text quotes the server's response body; printed, it is escaped for the
+    // terminal, on one line. `err_str` stays raw for matching and for `server_detail`.
+    let shown_err = ui::sanitize_line(&err_str);
 
     // Connection refused
     if err_str.contains("Connection refused")
@@ -86,7 +98,7 @@ fn format_error_message(err: &anyhow::Error, api_url: &str) -> String {
             api_url.bright_white(),
             "Server response:".bright_yellow(),
             server_detail(&err_str)
-                .unwrap_or_else(|| err_str.clone())
+                .unwrap_or_else(|| shown_err.to_string())
                 .bright_white()
         );
     }
@@ -244,7 +256,7 @@ fn format_error_message(err: &anyhow::Error, api_url: &str) -> String {
                 format!(
                     "\n{}\n{}",
                     "Actual response:".bright_yellow(),
-                    parts[1].trim().bright_white()
+                    ui::sanitize_line(parts[1].trim()).as_ref().bright_white()
                 )
             } else {
                 String::new()
@@ -278,7 +290,7 @@ fn format_error_message(err: &anyhow::Error, api_url: &str) -> String {
         "API URL:".bright_yellow(),
         api_url.bright_white(),
         "Error:".bright_yellow(),
-        err_str.bright_white(),
+        shown_err.as_ref().bright_white(),
         "Suggestions:".bright_green(),
         "Check that HINDSIGHT_API_URL is set correctly".bright_white(),
         "Ensure the Hindsight API server is running".bright_white(),

@@ -60,11 +60,12 @@ pub fn list(
                     .duration_ms
                     .map(|d| format!("{}ms", d))
                     .unwrap_or_else(|| "-".to_string());
+                // Audit fields are server-returned: escape them (see `ui::sanitize`).
                 println!(
                     "  {} {} [{}] {}",
-                    ui::dim(started),
-                    ui::gradient_start(&entry.action),
-                    entry.transport,
+                    ui::dim(&ui::sanitize_line(started)),
+                    ui::gradient_start(&ui::sanitize_line(&entry.action)),
+                    ui::sanitize_line(&entry.transport),
                     duration
                 );
             }
@@ -99,16 +100,29 @@ pub fn stats(
     let result = response?;
     if output_format == OutputFormat::Pretty {
         ui::print_section_header(&format!("Audit stats: {}", bank_id));
-        println!("  {} {}", ui::dim("Period:"), result.period);
-        println!("  {} {}", ui::dim("Start:"), result.start);
-        println!("  {} {}", ui::dim("Bucket:"), result.trunc);
+        println!(
+            "  {} {}",
+            ui::dim("Period:"),
+            ui::sanitize_line(&result.period)
+        );
+        println!(
+            "  {} {}",
+            ui::dim("Start:"),
+            ui::sanitize_line(&result.start)
+        );
+        println!(
+            "  {} {}",
+            ui::dim("Bucket:"),
+            ui::sanitize_line(&result.trunc)
+        );
         println!();
         if result.buckets.is_empty() {
             println!("  {}", ui::dim("No activity in this period."));
         } else {
             for bucket in &result.buckets {
                 let json = serde_json::to_value(bucket)?;
-                println!("  {}", json);
+                // JSON rendered for a person: serde_json passes DEL and C1.
+                println!("  {}", ui::sanitize_line(&json.to_string()));
             }
         }
     } else {

@@ -104,7 +104,7 @@ pub fn create_folder(
     match response {
         Ok(node) => {
             if output_format == OutputFormat::Pretty {
-                ui::print_success(&format!("Folder created: {}", node.id));
+                ui::print_success(&format!("Folder created: {}", ui::sanitize_line(&node.id)));
             } else {
                 output::print_output(&node, output_format)?;
             }
@@ -192,9 +192,16 @@ pub fn create_page(
     match response {
         Ok(result) => {
             if output_format == OutputFormat::Pretty {
-                ui::print_success(&format!("Page created: {}", result.page_id));
+                ui::print_success(&format!(
+                    "Page created: {}",
+                    ui::sanitize_line(&result.page_id)
+                ));
                 if let Some(ref operation_id) = result.operation_id {
-                    println!("  {} {}", ui::dim("Operation:"), operation_id);
+                    println!(
+                        "  {} {}",
+                        ui::dim("Operation:"),
+                        ui::sanitize_line(operation_id)
+                    );
                     println!();
                     println!(
                         "{}",
@@ -233,21 +240,40 @@ pub fn get_page(
     match response {
         Ok(page) => {
             if output_format == OutputFormat::Pretty {
-                ui::print_section_header(&page.name);
-                println!("  {} {}", ui::dim("ID:"), ui::gradient_start(&page.id));
-                println!("  {} {}", ui::dim("Type:"), page.type_);
+                // A page's fields are server-returned and its body is synthesized from
+                // agent-authored memories: escape them (see `ui::sanitize`). The body
+                // keeps its line breaks; every other field is one line.
+                ui::print_section_header(&ui::sanitize_line(&page.name));
+                println!(
+                    "  {} {}",
+                    ui::dim("ID:"),
+                    ui::gradient_start(&ui::sanitize_line(&page.id))
+                );
+                println!("  {} {}", ui::dim("Type:"), ui::sanitize_line(&page.type_));
                 if let Some(ref description) = page.description {
-                    println!("  {} {}", ui::dim("Question:"), description);
+                    println!(
+                        "  {} {}",
+                        ui::dim("Question:"),
+                        ui::sanitize_line(description)
+                    );
                 }
                 if let Some(ref timestamp) = page.timestamp {
-                    println!("  {} {}", ui::dim("Last refresh:"), timestamp);
+                    println!(
+                        "  {} {}",
+                        ui::dim("Last refresh:"),
+                        ui::sanitize_line(timestamp)
+                    );
                 }
                 if !page.tags.is_empty() {
-                    println!("  {} {}", ui::dim("Tags:"), page.tags.join(", "));
+                    println!(
+                        "  {} {}",
+                        ui::dim("Tags:"),
+                        ui::sanitize_line(&page.tags.join(", "))
+                    );
                 }
                 if let Some(ref body) = page.body {
                     println!();
-                    println!("{}", body);
+                    println!("{}", ui::sanitize(body));
                     println!();
                 }
             } else {
@@ -301,16 +327,17 @@ pub fn search(
                 if result.results.is_empty() {
                     println!("  {}", ui::dim("No pages matched."));
                 } else {
+                    // Hits are server-returned; the snippet quotes page content.
                     for hit in &result.results {
                         println!(
                             "  {} {} {}",
-                            ui::gradient_start(&hit.id),
-                            hit.name,
+                            ui::gradient_start(&ui::sanitize_line(&hit.id)),
+                            ui::sanitize_line(&hit.name),
                             ui::dim(&format!("({:.3})", hit.score))
                         );
                         let preview: String = hit.snippet.chars().take(100).collect();
                         let ellipsis = if hit.snippet.len() > 100 { "..." } else { "" };
-                        println!("    {}{}", ui::dim(&preview), ellipsis);
+                        println!("    {}{}", ui::dim(&ui::sanitize_line(&preview)), ellipsis);
                         println!();
                     }
                 }
@@ -457,7 +484,8 @@ pub fn export(
             if output_format == OutputFormat::Pretty {
                 ui::print_section_header(&format!("Knowledge Base Bundle: {}", bank_id));
                 for file in &bundle.files {
-                    println!("  {}", ui::gradient_start(&file.path));
+                    // The path is built from page names, which are server-returned.
+                    println!("  {}", ui::gradient_start(&ui::sanitize_line(&file.path)));
                 }
                 println!();
                 println!(
@@ -487,11 +515,12 @@ fn print_node(node: &types::KnowledgeNode, depth: usize) {
     } else {
         String::new()
     };
+    // Node ids and names are server-returned: escape them (see `ui::sanitize`).
     println!(
         "{}{} {}{}{}",
         indent,
-        ui::gradient_start(&node.id),
-        node.name,
+        ui::gradient_start(&ui::sanitize_line(&node.id)),
+        ui::sanitize_line(&node.name),
         marker,
         stale
     );
