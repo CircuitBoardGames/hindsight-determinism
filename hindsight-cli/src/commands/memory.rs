@@ -835,7 +835,8 @@ pub fn history(
 
     let result = response?;
     if output_format == OutputFormat::Pretty {
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        // Pretty output for a person: serde_json leaves DEL and the C1 controls unescaped.
+        println!("{}", ui::sanitize(&serde_json::to_string_pretty(&result)?));
     } else {
         output::print_output(&result, output_format)?;
     }
@@ -880,7 +881,7 @@ pub fn clear_observations(
         let json = serde_json::to_value(&result)?;
         println!(
             "  {}",
-            serde_json::to_string_pretty(&json).unwrap_or_default()
+            ui::sanitize(&serde_json::to_string_pretty(&json).unwrap_or_default())
         );
     } else {
         output::print_output(&result, output_format)?;

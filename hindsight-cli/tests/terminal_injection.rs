@@ -186,7 +186,7 @@ fn reflect_neutralizes_control_sequences() {
     // The answer is synthesized from recalled memories, so it can echo them.
     let body = serde_json::json!({
         "text": format!("Answer{OSC52}\nmore"),
-        "structured_output": { "k": OSC52 },
+        "structured_output": { "k": HYPERLINK },
     });
     let stdout = run(body, &["memory", "reflect", "bank", "q"]);
     assert_neutralized(&stdout);
@@ -224,8 +224,8 @@ fn entity_list_and_get_neutralize_control_sequences() {
 
 #[test]
 fn json_output_is_unchanged() {
-    // Machine formats are already safe (serde escapes control characters) and
-    // must carry the value verbatim, not the terminal-escaped form.
+    // Machine formats are for programs and must carry the value verbatim, not
+    // the terminal-escaped form.
     let body = serde_json::json!({
         "id": "44444444-4444-4444-4444-444444444444",
         "text": format!("raw{OSC52}"),

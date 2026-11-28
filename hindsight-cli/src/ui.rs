@@ -145,8 +145,9 @@ pub fn before_help_logo() -> &'static str {
 /// rather than run or silently dropped. Tabs and newlines are kept and a CRLF
 /// becomes a newline. Use [`sanitize_line`] for a field printed on one line.
 ///
-/// This is for Pretty output only: json/yaml are already safe (serde escapes
-/// control characters) and must carry the value verbatim.
+/// This is for Pretty output only: `-o json` and `-o yaml` are for programs and must carry the
+/// value verbatim. JSON rendered for a person is not safe as it comes (serde_json escapes only
+/// U+0000-U+001F, so DEL and the C1 controls pass): pass the rendered text through this too.
 pub fn sanitize(text: &str) -> Cow<'_, str> {
     sanitize_impl(text, true)
 }
@@ -322,7 +323,8 @@ pub fn print_think_response(response: &ReflectResponse) {
         println!("{}", gradient_text("─── Structured Output ───"));
         println!();
         if let Ok(json) = serde_json::to_string_pretty(structured) {
-            println!("{}", json);
+            // serde_json leaves DEL and the C1 controls unescaped.
+            println!("{}", sanitize(&json));
         }
     }
 }

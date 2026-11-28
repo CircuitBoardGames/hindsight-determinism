@@ -1107,7 +1107,10 @@ fn render_memories(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn format_memory_details_json(memory: &Map<String, Value>) -> String {
+    // serde_json escapes only U+0000-U+001F: DEL and the C1 controls (U+009B is CSI) pass through it,
+    // and a Paragraph writes them to the terminal. So the rendered JSON is escaped like any other text.
     serde_json::to_string_pretty(memory)
+        .map(|json| sanitize(&json).into_owned())
         .unwrap_or_else(|_| "Unable to render memory details".to_string())
 }
 
