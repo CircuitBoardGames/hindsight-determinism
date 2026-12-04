@@ -1220,10 +1220,11 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
 
         // Metadata section
         let doc_id = doc.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
-        let content_type = doc
-            .get("content_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
+        // The API has no content type (DocumentResponse); its unit count is the useful second field.
+        let units = doc
+            .get("memory_unit_count")
+            .and_then(|v| v.as_i64())
+            .map_or_else(|| "unknown".to_string(), |n| n.to_string());
         let created_at = doc
             .get("created_at")
             .and_then(|v| v.as_str())
@@ -1232,9 +1233,9 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
         // Document fields and body are server-returned and agent-authored; a
         // Paragraph writes a cell as-is, so the terminal would act on it.
         let metadata_text = format!(
-            "ID: {}\nType: {}\nCreated: {}\n",
+            "ID: {}\nUnits: {}\nCreated: {}\n",
             sanitize_line(doc_id),
-            sanitize_line(content_type),
+            units,
             sanitize_line(created_at)
         );
 
@@ -1250,9 +1251,9 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
 
         // Content section
         let content = doc
-            .get("content")
+            .get("original_text")
             .and_then(|v| v.as_str())
-            .unwrap_or("No content available");
+            .unwrap_or("(not stored)");
 
         let content_widget = Paragraph::new(sanitize(content).into_owned())
             .block(
@@ -1268,7 +1269,7 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
         // Show document list as table
         let mut items = vec![
             // Header row
-            ListItem::new(format!("{:<40} {:<20} {}", "ID", "TYPE", "CREATED")).style(
+            ListItem::new(format!("{:<40} {:<20} {}", "ID", "UNITS", "CREATED")).style(
                 Style::default()
                     .fg(BRAND_START)
                     .add_modifier(Modifier::BOLD),
@@ -1280,10 +1281,10 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
             let id = doc.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
             // Apply horizontal scroll to id
             let scrolled_id: String = id.chars().skip(app.horizontal_scroll).take(40).collect();
-            let content_type = doc
-                .get("content_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown");
+            let units = doc
+                .get("memory_unit_count")
+                .and_then(|v| v.as_i64())
+                .map_or_else(|| "unknown".to_string(), |n| n.to_string());
             let created = doc
                 .get("created_at")
                 .and_then(|v| v.as_str())
@@ -1293,7 +1294,7 @@ fn render_documents(f: &mut Frame, app: &mut App, area: Rect) {
             let content = format!(
                 "{:<40} {:<20} {}",
                 sanitize_line(&scrolled_id),
-                sanitize_line(content_type),
+                units,
                 sanitize_line(created)
             );
             items.push(ListItem::new(content).style(Style::default().fg(Color::White)));
@@ -1849,6 +1850,41 @@ mod tests {
             })
             .unwrap();
         assert_escaped(&drawn(&terminal));
+    }
+
+    #[test]
+    fn documents_pane_shows_the_fields_the_api_returns() {
+        // Ticket #44: the pane read `content` and `content_type`, which DocumentResponse does not have.
+        let client = ApiClient::new("http://127.0.0.1:9".to_string(), None).unwrap();
+        let mut app = App::new(client);
+        let draw = |app: &mut App| {
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(120, 12)).unwrap();
+            terminal
+                .draw(|f| render_documents(f, app, f.area()))
+                .unwrap();
+            drawn(&terminal)
+        };
+
+        app.documents = vec![serde_json::from_value(serde_json::json!({
+            "id": "doc-1", "created_at": "2026-12-04T00:00:00Z", "memory_unit_count": 7,
+        }))
+        .unwrap()];
+        let list = draw(&mut app);
+        assert!(list.contains("UNITS") && list.contains("7"), "{list}");
+
+        app.viewing_document = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": "doc-1", "original_text": "the stored body", "memory_unit_count": 7,
+            }))
+            .unwrap(),
+        );
+        let pane = draw(&mut app);
+        assert!(pane.contains("the stored body"), "{pane}");
+        assert!(pane.contains("Units: 7"), "{pane}");
+
+        app.viewing_document =
+            Some(serde_json::from_value(serde_json::json!({ "id": "doc-1" })).unwrap());
+        assert!(draw(&mut app).contains("(not stored)"));
     }
 
     #[test]
