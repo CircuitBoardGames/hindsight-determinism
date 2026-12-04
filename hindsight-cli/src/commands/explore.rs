@@ -1866,21 +1866,22 @@ mod tests {
         };
 
         app.documents = vec![serde_json::from_value(serde_json::json!({
-            "id": "doc-1", "created_at": "2026-12-04T00:00:00Z", "memory_unit_count": 7,
+            "id": "doc-1", "created_at": "2026-12-04T00:00:00Z", "memory_unit_count": 73,
         }))
         .unwrap()];
         let list = draw(&mut app);
-        assert!(list.contains("UNITS") && list.contains("7"), "{list}");
+        assert!(list.contains("UNITS") && list.contains("73"), "{list}");
 
         app.viewing_document = Some(
             serde_json::from_value(serde_json::json!({
-                "id": "doc-1", "original_text": "the stored body", "memory_unit_count": 7,
+                "id": "doc-1", "original_text": "the stored body\u{1b}]52;c;eA==\u{7}", "memory_unit_count": 73,
             }))
             .unwrap(),
         );
         let pane = draw(&mut app);
         assert!(pane.contains("the stored body"), "{pane}");
-        assert!(pane.contains("Units: 7"), "{pane}");
+        assert!(pane.contains("Units: 73"), "{pane}");
+        assert_escaped(&pane);
 
         app.viewing_document =
             Some(serde_json::from_value(serde_json::json!({ "id": "doc-1" })).unwrap());
