@@ -4846,6 +4846,43 @@ class MemoryEngine(MemoryEngineInterface):
             f"last refreshed at {last_refreshed_at.isoformat()}, next refresh due at {due_at.isoformat()}",
         )
 
+    def _housekeeping_failover_defer(self, task_dict: dict[str, Any]) -> DeferOperation | None:
+        """Hold a consolidation or mental-model refresh while its LLM's primary is backed off.
+
+        When the chain this task type runs on has member 0 in quota or rate-limit
+        backoff, every call the task makes would be served by a failover member,
+        which can cost far more than the primary (claude-code spawns a local CLI
+        process per call). This background housekeeping can wait for the primary;
+        retain, recall and reflect cannot, and are never held — they do not come
+        through here, and nor does any other worker task type.
+
+        Returns the :class:`DeferOperation` to raise, or ``None`` to run the task.
+        The hold lasts until the primary's backoff ends, capped at
+        ``defer_housekeeping_max_seconds``, so a held task re-checks at least that
+        often. Asks the chain's own state; it makes no LLM call.
+        """
+        task_type = task_dict.get("type")
+        if task_type == "consolidation":
+            llm = self._consolidation_llm_config
+        elif task_type == "refresh_mental_model":
+            llm = self._mental_model_refresh_llm_config
+        else:
+            return None
+        config = get_config()
+        if not config.defer_housekeeping_on_failover or not isinstance(llm, MultiLLMProvider):
+            return None
+        backoff = llm.primary_backoff()
+        if backoff is None:
+            return None
+        cap = datetime.now(UTC) + timedelta(seconds=config.defer_housekeeping_max_seconds)
+        until = min(backoff.until, cap)
+        return DeferOperation(
+            until,
+            f"{task_type} for bank {task_dict.get('bank_id')} held while LLM member 0 "
+            f"({backoff.provider}/{backoff.model}) is in {backoff.reason} backoff until "
+            f"{backoff.until.isoformat()}; re-checking at {until.isoformat()}",
+        )
+
     async def _handle_refresh_mental_model(self, task_dict: dict[str, Any]):
         """
         Handler for refresh_mental_model tasks.
@@ -5053,6 +5090,12 @@ class MemoryEngine(MemoryEngineInterface):
             except Exception as e:
                 logger.error(f"Failed to check operation status {operation_id}: {e}")
                 # Continue with processing if we can't check status
+
+        # Before the audit entry and any handler work: a held task has done nothing,
+        # and the poller turns this into "still pending" without a retry or an error.
+        hold = self._housekeeping_failover_defer(task_dict)
+        if hold is not None:
+            raise hold
 
         consolidation_result: dict | None = None
         bank_id = task_dict.get("bank_id")
