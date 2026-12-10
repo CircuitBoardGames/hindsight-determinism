@@ -1168,6 +1168,10 @@ ENV_WORKER_MAX_SLOTS = "HINDSIGHT_API_WORKER_MAX_SLOTS"
 ENV_WORKER_SHUTDOWN_DRAIN_SECONDS = "HINDSIGHT_API_WORKER_SHUTDOWN_DRAIN_SECONDS"
 # How long a task shed for store backpressure is held before it is retried.
 ENV_BACKPRESSURE_DEFER_SECONDS = "HINDSIGHT_API_BACKPRESSURE_DEFER_SECONDS"
+# Whether the worker holds back consolidation and mental-model refresh while their LLM
+# chain's primary is in quota/rate-limit backoff, and how long one hold lasts at most.
+ENV_DEFER_HOUSEKEEPING_ON_FAILOVER = "HINDSIGHT_API_DEFER_HOUSEKEEPING_ON_FAILOVER"
+ENV_DEFER_HOUSEKEEPING_MAX_SECONDS = "HINDSIGHT_API_DEFER_HOUSEKEEPING_MAX_SECONDS"
 ENV_OPERATION_RETENTION_DAYS = "HINDSIGHT_API_OPERATION_RETENTION_DAYS"
 ENV_OPERATION_CLEANUP_BATCH_SIZE = "HINDSIGHT_API_OPERATION_CLEANUP_BATCH_SIZE"
 
@@ -1944,6 +1948,13 @@ DEFAULT_XAI_OAUTH_DEBUG_HEADERS = False
 # still-full store just sheds again and burns the claim — and short enough that a
 # cleared backlog is not left waiting. Deferrals do not count against max_retries.
 DEFAULT_BACKPRESSURE_DEFER_SECONDS = 120
+# On in this fork: a failover member can cost far more per call than the primary (the
+# claude-code provider spawns a local CLI process per call), and consolidation and
+# mental-model refresh can wait for the primary where retain cannot. The cap is how
+# often a held task re-checks: the primary's backoff can end early, or name a reset
+# hours away, and a held task should notice either within this long.
+DEFAULT_DEFER_HOUSEKEEPING_ON_FAILOVER = True
+DEFAULT_DEFER_HOUSEKEEPING_MAX_SECONDS = 900
 DEFAULT_MCP_ENABLED = True
 DEFAULT_MCP_ENABLED_TOOLS: list[str] | None = None  # None = all tools enabled
 DEFAULT_MCP_STATELESS = False  # False = stateful (supports SSE/GET); True = stateless (POST-only)
@@ -4491,6 +4502,11 @@ class HindsightConfig:
     attachment_sweep_interval_seconds: int = DEFAULT_ATTACHMENT_SWEEP_INTERVAL_SECONDS
     maintenance_start_jitter_seconds: int = DEFAULT_MAINTENANCE_START_JITTER_SECONDS
 
+    # Hold worker consolidation / refresh_mental_model tasks while their LLM chain's
+    # primary is in quota or rate-limit backoff (static, server-level only).
+    defer_housekeeping_on_failover: bool = DEFAULT_DEFER_HOUSEKEEPING_ON_FAILOVER
+    defer_housekeeping_max_seconds: int = DEFAULT_DEFER_HOUSEKEEPING_MAX_SECONDS
+
     # Retry/backoff applied to remote embedding API calls (see engine/remote_retry.py's RetryPolicy).
     embeddings_max_retries: int = DEFAULT_EMBEDDINGS_MAX_RETRIES
     embeddings_initial_backoff: float = DEFAULT_EMBEDDINGS_INITIAL_BACKOFF
@@ -6576,6 +6592,14 @@ class HindsightConfig:
                 ENV_MAINTENANCE_START_JITTER_SECONDS,
                 os.getenv(ENV_MAINTENANCE_START_JITTER_SECONDS),
                 DEFAULT_MAINTENANCE_START_JITTER_SECONDS,
+            ),
+            defer_housekeeping_on_failover=_parse_boolean_env(
+                ENV_DEFER_HOUSEKEEPING_ON_FAILOVER, DEFAULT_DEFER_HOUSEKEEPING_ON_FAILOVER
+            ),
+            defer_housekeeping_max_seconds=_parse_positive_int(
+                ENV_DEFER_HOUSEKEEPING_MAX_SECONDS,
+                os.getenv(ENV_DEFER_HOUSEKEEPING_MAX_SECONDS),
+                DEFAULT_DEFER_HOUSEKEEPING_MAX_SECONDS,
             ),
             # Webhook configuration (static, server-level only)
             webhook_url=os.getenv(ENV_WEBHOOK_URL) or DEFAULT_WEBHOOK_URL,
