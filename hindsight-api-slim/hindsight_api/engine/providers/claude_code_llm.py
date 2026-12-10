@@ -14,13 +14,14 @@ import os
 import re
 import tempfile
 import time
-from contextlib import AbstractAsyncContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ValidationError
 
+from hindsight_api._cross_loop import CrossLoopSemaphore
 from hindsight_api.engine.llm_interface import (
     LLMInterface,
     ProviderContentPolicyError,
@@ -37,6 +38,25 @@ from hindsight_api.worker.stage import set_stage
 from ..response_models import LLMCallResult
 
 logger = logging.getLogger(__name__)
+
+# Every attempt spawns a local `claude` CLI (~0.3-0.8 GB, ~30 s). When this provider is
+# the failover member, every chain falls over to it at once and the CLIs stack until the
+# service hits its MemoryMax and is OOM-killed. One CLI at a time, process-wide: callers
+# queue instead. Taken INSIDE attempt_context, after the per-op and global permits, so the
+# lock order is per-op -> global -> CLI everywhere and no call can hold this one while
+# waiting on a permit another holder of it needs.
+_CLI_SLOTS = CrossLoopSemaphore(1)
+
+
+@asynccontextmanager
+async def _one_cli():
+    from hindsight_api.worker.background import in_background_task
+
+    await _CLI_SLOTS.acquire(background=in_background_task())
+    try:
+        yield
+    finally:
+        _CLI_SLOTS.release()
 
 
 class _SdkUsage(BaseModel):
@@ -469,7 +489,7 @@ class ClaudeCodeLLM(LLMInterface):
                 full_text = ""
                 sdk_usage: dict[str, Any] | None = None
 
-                async with attempt_context() if attempt_context is not None else nullcontext():
+                async with attempt_context() if attempt_context is not None else nullcontext(), _one_cli():
                     set_stage(f"llm.claude_code.{scope}.attempt={attempt + 1}/{max_retries + 1}")
                     async for message in query(prompt=user_content, options=options):
                         if isinstance(message, AssistantMessage):
