@@ -104,3 +104,38 @@ async def test_failed_attempt_frees_the_slot(monkeypatch):
     )
 
     assert result.content == "ok"
+
+
+@pytest.mark.asyncio
+async def test_cli_torn_down_before_the_slot_frees(monkeypatch):
+    """An error result raised mid-stream (the quota case) must not free the slot while
+    the CLI is still being torn down: a bare `async for` leaves query() unclosed."""
+    import claude_agent_sdk
+
+    gauge = _Gauge()
+    errors = [True]
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        gauge.live += 1
+        gauge.peak = max(gauge.peak, gauge.live)
+        try:
+            if errors:
+                errors.pop()
+                yield _FakeResultMessage(subtype="success", is_error=True, result="API Error: 500")
+            yield _FakeAssistantMessage(content=[_FakeTextBlock(text="ok")])
+            yield _FakeResultMessage(subtype="success", is_error=False, result="ok")
+        finally:
+            await asyncio.sleep(0.05)  # the CLI's terminate/wait
+            gauge.live -= 1
+
+    _install_fake_sdk(monkeypatch, object)
+    monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+    provider = _instantiate_provider()
+
+    def one():
+        return provider.call(messages=[{"role": "user", "content": "hi"}], max_retries=0, scope="test")
+
+    results = await asyncio.wait_for(asyncio.gather(one(), one(), return_exceptions=True), timeout=5)
+
+    assert sum(isinstance(r, RuntimeError) for r in results) == 1
+    assert gauge.peak == 1
