@@ -1172,6 +1172,8 @@ ENV_BACKPRESSURE_DEFER_SECONDS = "HINDSIGHT_API_BACKPRESSURE_DEFER_SECONDS"
 # chain's primary is in quota/rate-limit backoff, and how long one hold lasts at most.
 ENV_DEFER_HOUSEKEEPING_ON_FAILOVER = "HINDSIGHT_API_DEFER_HOUSEKEEPING_ON_FAILOVER"
 ENV_DEFER_HOUSEKEEPING_MAX_SECONDS = "HINDSIGHT_API_DEFER_HOUSEKEEPING_MAX_SECONDS"
+# The age, from the operation row's created_at, past which a held task runs anyway.
+ENV_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS = "HINDSIGHT_API_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS"
 ENV_OPERATION_RETENTION_DAYS = "HINDSIGHT_API_OPERATION_RETENTION_DAYS"
 ENV_OPERATION_CLEANUP_BATCH_SIZE = "HINDSIGHT_API_OPERATION_CLEANUP_BATCH_SIZE"
 
@@ -1955,6 +1957,9 @@ DEFAULT_BACKPRESSURE_DEFER_SECONDS = 120
 # hours away, and a held task should notice either within this long.
 DEFAULT_DEFER_HOUSEKEEPING_ON_FAILOVER = True
 DEFAULT_DEFER_HOUSEKEEPING_MAX_SECONDS = 900
+# The bound on the hold itself: a quota window can be days long, or a provider can name
+# a far-off reset by mistake, and consolidation must not fall a day behind retain for it.
+DEFAULT_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS = 86400
 DEFAULT_MCP_ENABLED = True
 DEFAULT_MCP_ENABLED_TOOLS: list[str] | None = None  # None = all tools enabled
 DEFAULT_MCP_STATELESS = False  # False = stateful (supports SSE/GET); True = stateless (POST-only)
@@ -4506,6 +4511,7 @@ class HindsightConfig:
     # primary is in quota or rate-limit backoff (static, server-level only).
     defer_housekeeping_on_failover: bool = DEFAULT_DEFER_HOUSEKEEPING_ON_FAILOVER
     defer_housekeeping_max_seconds: int = DEFAULT_DEFER_HOUSEKEEPING_MAX_SECONDS
+    defer_housekeeping_max_age_seconds: int = DEFAULT_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS
 
     # Retry/backoff applied to remote embedding API calls (see engine/remote_retry.py's RetryPolicy).
     embeddings_max_retries: int = DEFAULT_EMBEDDINGS_MAX_RETRIES
@@ -6600,6 +6606,11 @@ class HindsightConfig:
                 ENV_DEFER_HOUSEKEEPING_MAX_SECONDS,
                 os.getenv(ENV_DEFER_HOUSEKEEPING_MAX_SECONDS),
                 DEFAULT_DEFER_HOUSEKEEPING_MAX_SECONDS,
+            ),
+            defer_housekeeping_max_age_seconds=_parse_positive_int(
+                ENV_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS,
+                os.getenv(ENV_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS),
+                DEFAULT_DEFER_HOUSEKEEPING_MAX_AGE_SECONDS,
             ),
             # Webhook configuration (static, server-level only)
             webhook_url=os.getenv(ENV_WEBHOOK_URL) or DEFAULT_WEBHOOK_URL,
