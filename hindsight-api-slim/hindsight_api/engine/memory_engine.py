@@ -4846,25 +4846,39 @@ class MemoryEngine(MemoryEngineInterface):
             f"last refreshed at {last_refreshed_at.isoformat()}, next refresh due at {due_at.isoformat()}",
         )
 
-    def _housekeeping_failover_defer(self, task_dict: dict[str, Any]) -> DeferOperation | None:
-        """Hold a consolidation or mental-model refresh while its LLM's primary is backed off.
+    def _housekeeping_failover_defer(
+        self, task_dict: dict[str, Any], created_at: datetime | None = None
+    ) -> DeferOperation | None:
+        """Hold an automatic consolidation or mental-model refresh while its LLM's primary is backed off.
 
         When the chain this task type runs on has member 0 in quota or rate-limit
         backoff, every call the task makes would be served by a failover member,
         which can cost far more than the primary (claude-code spawns a local CLI
         process per call). This background housekeeping can wait for the primary;
         retain, recall and reflect cannot, and are never held — they do not come
-        through here, and nor does any other worker task type.
+        through here, and nor does any other worker task type. Nor is work a person
+        asked for: a consolidation submitted with ``caller_requested`` (the HTTP
+        endpoint, and the round-limit re-queues of a chain it started), and a
+        refresh without ``_REFRESH_AUTOMATIC_KEY`` (the manual refresh endpoint and
+        the first build of a new mental model). Only automatic housekeeping waits.
 
         Returns the :class:`DeferOperation` to raise, or ``None`` to run the task.
         The hold lasts until the primary's backoff ends, capped at
         ``defer_housekeeping_max_seconds``, so a held task re-checks at least that
-        often. Asks the chain's own state; it makes no LLM call.
+        often. It is bounded as a whole by ``defer_housekeeping_max_age_seconds``:
+        an operation whose row was created longer ago than that runs anyway, with a
+        WARNING. ``created_at`` is that row's creation time; ``None`` (the row
+        could not be read) leaves only the per-hold cap. Asks the chain's own
+        state; it makes no LLM call.
         """
         task_type = task_dict.get("type")
         if task_type == "consolidation":
+            if task_dict.get("caller_requested"):
+                return None
             llm = self._consolidation_llm_config
         elif task_type == "refresh_mental_model":
+            if not task_dict.get(_REFRESH_AUTOMATIC_KEY):
+                return None
             llm = self._mental_model_refresh_llm_config
         else:
             return None
@@ -4874,8 +4888,23 @@ class MemoryEngine(MemoryEngineInterface):
         backoff = llm.primary_backoff()
         if backoff is None:
             return None
-        cap = datetime.now(UTC) + timedelta(seconds=config.defer_housekeeping_max_seconds)
-        until = min(backoff.until, cap)
+        now = datetime.now(UTC)
+        ends = [backoff.until, now + timedelta(seconds=config.defer_housekeeping_max_seconds)]
+        if created_at is not None:
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=UTC)
+            ceiling = created_at + timedelta(seconds=config.defer_housekeeping_max_age_seconds)
+            if ceiling <= now:
+                logger.warning(
+                    f"{task_type} for bank {task_dict.get('bank_id')} runs past the hold ceiling: "
+                    f"created at {created_at.isoformat()}, more than "
+                    f"{config.defer_housekeeping_max_age_seconds}s ago, while LLM member 0 "
+                    f"({backoff.provider}/{backoff.model}) is in {backoff.reason} backoff until "
+                    f"{backoff.until.isoformat()}; a failover member may serve it"
+                )
+                return None
+            ends.append(ceiling)
+        until = min(ends)
         return DeferOperation(
             until,
             f"{task_type} for bank {task_dict.get('bank_id')} held while LLM member 0 "
@@ -5074,26 +5103,29 @@ class MemoryEngine(MemoryEngineInterface):
         if schema:
             _current_schema.set(schema)
 
-        # Check if operation was cancelled (only for tasks with operation_id)
+        # Check if operation was cancelled (only for tasks with operation_id). The
+        # row's created_at bounds how long housekeeping may be held (see below).
+        created_at: datetime | None = None
         if operation_id:
             try:
                 backend = await self._get_backend()
                 async with acquire_with_retry(backend) as conn:
                     result = await conn.fetchrow(
-                        f"SELECT status FROM {fq_table('async_operations')} WHERE operation_id = $1",
+                        f"SELECT status, created_at FROM {fq_table('async_operations')} WHERE operation_id = $1",
                         uuid.UUID(operation_id),
                     )
                     if not result or result["status"] == "cancelled":
                         # Operation was cancelled, skip processing
                         logger.info(f"Skipping cancelled operation: {operation_id}")
                         return
+                    created_at = result["created_at"]
             except Exception as e:
                 logger.error(f"Failed to check operation status {operation_id}: {e}")
                 # Continue with processing if we can't check status
 
         # Before the audit entry and any handler work: a held task has done nothing,
         # and the poller turns this into "still pending" without a retry or an error.
-        hold = self._housekeeping_failover_defer(task_dict)
+        hold = self._housekeeping_failover_defer(task_dict, created_at)
         if hold is not None:
             raise hold
 

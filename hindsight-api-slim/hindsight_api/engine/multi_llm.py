@@ -85,6 +85,11 @@ def _backoff_of(exc: BaseException) -> tuple[str, datetime | None] | None:
             break
         if isinstance(current, ProviderRateLimitResetError):
             retry_at = current.retry_at if isinstance(current.retry_at, datetime) else None
+            if retry_at is not None and retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=UTC)
+            if retry_at is not None and retry_at <= datetime.now(UTC):
+                # Already passed: there is no reset to wait for, only the cooldown.
+                retry_at = None
             return "quota", retry_at
         if getattr(current, "status_code", None) == 429 or getattr(current, "status", None) == 429:
             return "rate-limit", None
@@ -194,6 +199,8 @@ class MultiLLMProvider:
         else:
             start = self._scheduler.next()
             order = [(start + i) % n for i in range(n)]
+        for idx in list(self._backoff):
+            self._expire_backoff(idx)
         # Cooling members go last (stable sort keeps their relative order).
         now = time.monotonic()
         return sorted(order, key=lambda i: self._cooldown_until.get(i, 0.0) > now)
@@ -214,6 +221,21 @@ class MultiLLMProvider:
         self._cooldown_until[idx] = now + delay
         return delay
 
+    def _expire_backoff(self, idx: int) -> None:
+        """Forget member ``idx``'s quota backoff once the provider's retry-at has passed.
+
+        The provider said when it would take calls again. From then on the member
+        is back in its place in the order — its cooldown is dropped too, even a
+        doubled one that would run longer — so the next call tests it, and
+        :meth:`primary_backoff` stops holding work for it. A backoff that named no
+        retry-at (a 429) still ends with the member's cooldown.
+        """
+        noted = self._backoff.get(idx)
+        if noted is None or noted[1] is None or noted[1] > datetime.now(UTC):
+            return
+        self._backoff.pop(idx, None)
+        self._cooldown_until.pop(idx, None)
+
     def primary_backoff(self) -> PrimaryBackoff | None:
         """Whether a call now would be served by a failover member because member 0
         is in quota or rate-limit backoff — answered from state, without a call.
@@ -221,30 +243,27 @@ class MultiLLMProvider:
         ``None`` when there is no other member to fail over to (a single member,
         or metadata mode, which pins the chain to the primary), when member 0's
         last failure was not a quota or rate-limit answer, or when its backoff is
-        over. Otherwise the backoff lasts until the later of the provider's
-        retry-at (a quota answer that named one) and the end of member 0's
-        cooldown, during which it is tried last.
+        over. A quota answer that named a retry-at lasts until then, and no longer:
+        at that time the backoff expires by itself (:meth:`_expire_backoff`), so a
+        task held until then runs and its first call tests member 0. A backoff
+        with no retry-at lasts until member 0's cooldown ends.
         """
         if len(self._members) == 1 or self._strategy.mode == LLM_STRATEGY_METADATA:
             return None
+        self._expire_backoff(0)
         noted = self._backoff.get(0)
         if noted is None:
             return None
         reason, retry_at = noted
-        now = datetime.now(UTC)
-        ends: list[datetime] = []
         if retry_at is not None:
-            if retry_at.tzinfo is None:
-                retry_at = retry_at.replace(tzinfo=UTC)
-            if retry_at > now:
-                ends.append(retry_at)
-        cooling = self._cooldown_until.get(0, 0.0) - time.monotonic()
-        if cooling > 0:
-            ends.append(now + timedelta(seconds=cooling))
-        if not ends:
-            return None
+            until = retry_at
+        else:
+            cooling = self._cooldown_until.get(0, 0.0) - time.monotonic()
+            if cooling <= 0:
+                return None
+            until = datetime.now(UTC) + timedelta(seconds=cooling)
         primary = self._members[0]
-        return PrimaryBackoff(provider=str(primary.provider), model=str(primary.model), reason=reason, until=max(ends))
+        return PrimaryBackoff(provider=str(primary.provider), model=str(primary.model), reason=reason, until=until)
 
     def member_for_metadata(self, metadata: dict[str, Any] | None) -> LLMProvider | None:
         """The member selected by a retained item's metadata, or ``None``.
