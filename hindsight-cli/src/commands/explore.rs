@@ -317,7 +317,7 @@ impl App {
             let bank_id = bank_id.clone();
             let query_mode = self.query_mode.clone();
             let query_text = self.query_text.clone();
-            let query_budget = self.query_budget;
+            let query_budget = self.query_budget.clone();
             let query_max_tokens = self.query_max_tokens;
 
             // Spawn background thread
