@@ -495,6 +495,7 @@ impl ApiClient {
         })
     }
 
+    #[allow(clippy::too_many_arguments)] // one parameter per CLI flag or query param; bundling them is a refactor, not a lint fix
     pub fn list_documents(
         &self,
         agent_id: &str,
