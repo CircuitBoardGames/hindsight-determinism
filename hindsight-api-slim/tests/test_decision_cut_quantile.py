@@ -66,3 +66,22 @@ def test_the_cut_quantile_is_read_from_the_env_and_reaches_the_member(monkeypatc
     monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE", "0.8")
     config = HindsightConfig.from_env()
     assert config.reranker_typesafe_cut_quantile == 0.8
+
+
+def test_the_factory_hands_the_cut_quantile_to_the_decision_engine(monkeypatch):
+    """Config to engine, end to end: live sets HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE, and if the factory
+    stopped passing it on, every other test here stays green while prod falls back to the rounded mean."""
+    from hindsight_api.engine.cross_encoder import create_cross_encoder
+    from hindsight_api.engine.search.decision_reranker import ListwiseDecisionReranker
+
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_PROVIDER", "typesafe")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE", "0.8")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_PRUNE_CANDIDATES", "true")
+    (member,) = HindsightConfig.from_env().reranker_chain()
+
+    encoder = create_cross_encoder(member)
+
+    assert isinstance(encoder, ListwiseDecisionReranker)
+    assert encoder.prunes_candidates is True
+    assert encoder._client.cut_quantile == 0.8
