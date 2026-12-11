@@ -14,9 +14,9 @@ import os
 import re
 import tempfile
 import time
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
+from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable
+from typing import Any, AsyncGenerator, Callable, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ValidationError
@@ -491,19 +491,24 @@ class ClaudeCodeLLM(LLMInterface):
 
                 async with attempt_context() if attempt_context is not None else nullcontext(), _one_cli():
                     set_stage(f"llm.claude_code.{scope}.attempt={attempt + 1}/{max_retries + 1}")
-                    async for message in query(prompt=user_content, options=options):
-                        if isinstance(message, AssistantMessage):
-                            for block in message.content:
-                                if isinstance(block, TextBlock):
-                                    full_text += block.text
-                        elif isinstance(message, ResultMessage):
-                            if message.is_error:
-                                # Surface the CLI's actual error text (e.g. quota
-                                # exhaustion) instead of the SDK's subtype-based
-                                # fallback exception (issue #2702).
-                                raise _result_error(message)
-                            # The run's total usage, as the CLI billed it.
-                            sdk_usage = message.usage
+                    # aclosing: an error result raised below must tear the CLI down
+                    # before _one_cli frees the slot, not later on a finalizer. query() is
+                    # typed AsyncIterator but is an async generator, so it has aclose().
+                    stream = cast(AsyncGenerator[Any, None], query(prompt=user_content, options=options))
+                    async with aclosing(stream):
+                        async for message in stream:
+                            if isinstance(message, AssistantMessage):
+                                for block in message.content:
+                                    if isinstance(block, TextBlock):
+                                        full_text += block.text
+                            elif isinstance(message, ResultMessage):
+                                if message.is_error:
+                                    # Surface the CLI's actual error text (e.g. quota
+                                    # exhaustion) instead of the SDK's subtype-based
+                                    # fallback exception (issue #2702).
+                                    raise _result_error(message)
+                                # The run's total usage, as the CLI billed it.
+                                sdk_usage = message.usage
 
                 # Stashed before parsing so a later parse/validate failure traces
                 # the same counts the success path does (#2387).

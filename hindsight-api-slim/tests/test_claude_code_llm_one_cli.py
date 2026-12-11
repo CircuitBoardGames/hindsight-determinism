@@ -64,7 +64,9 @@ def _fake_sdk(monkeypatch, query) -> None:
 def _provider():
     from hindsight_api.engine.providers.claude_code_llm import ClaudeCodeLLM
 
-    return ClaudeCodeLLM(provider="claude-code", api_key="", base_url="", model="claude-haiku-4-5", reasoning_effort="low")
+    return ClaudeCodeLLM(
+        provider="claude-code", api_key="", base_url="", model="claude-haiku-4-5", reasoning_effort="low"
+    )
 
 
 def _call(provider, scope: str = "test"):
@@ -111,3 +113,34 @@ async def test_failed_attempt_frees_the_slot(monkeypatch):
     result = await asyncio.wait_for(_call(provider), timeout=5)
 
     assert result.content == "ok"
+
+
+@pytest.mark.asyncio
+async def test_cli_torn_down_before_the_slot_frees(monkeypatch):
+    """An error result raised mid-stream (the quota case) must not free the slot while
+    the CLI is still being torn down: a bare `async for` leaves query() unclosed."""
+    gauge = _Gauge()
+    errors = [True]
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        gauge.live += 1
+        gauge.peak = max(gauge.peak, gauge.live)
+        try:
+            if errors:
+                errors.pop()
+                yield _FakeResultMessage(subtype="success", is_error=True, result="API Error: 500")
+            yield _FakeAssistantMessage(content=[_FakeTextBlock(text="ok")])
+            yield _FakeResultMessage(subtype="success", is_error=False, result="ok")
+        finally:
+            await asyncio.sleep(0.05)  # the CLI's terminate/wait
+            gauge.live -= 1
+
+    _fake_sdk(monkeypatch, fake_query)
+    provider = _provider()
+
+    results = await asyncio.wait_for(
+        asyncio.gather(_call(provider), _call(provider), return_exceptions=True), timeout=5
+    )
+
+    assert sum(isinstance(r, RuntimeError) for r in results) == 1
+    assert gauge.peak == 1
