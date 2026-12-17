@@ -8,6 +8,8 @@ unsure answer keeps more.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from hindsight_api.config import HindsightConfig
@@ -85,3 +87,46 @@ def test_the_factory_hands_the_cut_quantile_to_the_decision_engine(monkeypatch):
     assert isinstance(encoder, ListwiseDecisionReranker)
     assert encoder.prunes_candidates is True
     assert encoder._client.cut_quantile == 0.8
+
+
+# Recall ranked by the decision model (HINDSIGHT_API_DECISION_MODEL_PROVIDER) goes through
+# DecisionModelReranker, which judges each candidate on its own and never asks the cut question.
+# Moving live off the deprecated typesafe reranker would have dropped the quantile without a word.
+
+
+def _recall_on_the_decision_model(monkeypatch, *, cut_quantile: str | None, fallback: bool = False):
+    from hindsight_api.engine.search.reranking import CrossEncoderReranker
+
+    monkeypatch.setenv("HINDSIGHT_API_DECISION_MODEL_PROVIDER", "typesafe")
+    monkeypatch.setenv("HINDSIGHT_API_DECISION_MODEL_API_KEY", "test-key")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_PROVIDER", "typesafe")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_API_KEY", "test-key")
+    if cut_quantile is not None:
+        monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE", cut_quantile)
+    monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_FALLBACK", str(fallback).lower())
+    return CrossEncoderReranker()
+
+
+def test_a_cut_quantile_is_refused_when_the_decision_model_ranks_recall(monkeypatch):
+    with pytest.raises(ValueError, match="HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE is set"):
+        _recall_on_the_decision_model(monkeypatch, cut_quantile="0.8")
+
+
+def test_without_a_cut_quantile_the_decision_model_ranks_recall(monkeypatch):
+    """PASSES ON BASE: the control. The refusal is the quantile's, not the decision model's."""
+    from hindsight_api.engine.search.decision_reranker import DecisionModelReranker
+
+    reranker = _recall_on_the_decision_model(monkeypatch, cut_quantile=None)
+
+    assert isinstance(reranker.cross_encoder, DecisionModelReranker)
+
+
+def test_a_cut_quantile_is_kept_for_the_fallback_reranker_and_said(monkeypatch, caplog):
+    """With the fallback on, the typesafe reranker still ranks what the decision model fails, at the quantile."""
+    with caplog.at_level(logging.WARNING, logger="hindsight_api.engine.search.reranking"):
+        reranker = _recall_on_the_decision_model(monkeypatch, cut_quantile="0.8", fallback=True)
+
+    assert reranker.fallback is not None
+    assert reranker.fallback.cross_encoder._client.cut_quantile == 0.8
+    said = [r.getMessage() for r in caplog.records if "HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE" in r.getMessage()]
+    assert len(said) == 1 and "only to recalls the decision model fails" in said[0]

@@ -341,7 +341,11 @@ class CrossEncoderReranker:
                 explicit encoder is unchanged. MemoryEngine passes the callable it was given.
         """
         if cross_encoder is None:
-            from hindsight_api.config import get_config
+            from hindsight_api.config import (
+                ENV_RECALL_DECISION_MODEL_FALLBACK,
+                ENV_RERANKER_TYPESAFE_CUT_QUANTILE,
+                get_config,
+            )
             from hindsight_api.engine.cross_encoder import create_cross_encoder_from_env
 
             # A decision model set up for recall replaces the configured reranker, which then
@@ -351,8 +355,23 @@ class CrossEncoderReranker:
             if engine is None:
                 cross_encoder = create_cross_encoder_from_env()
             else:
+                config = get_config()
+                # Fork: the cut quantile belongs to the listwise typesafe reranker's cut question.
+                # DecisionModelReranker judges each candidate on its own and asks no cut question,
+                # so here the setting would do nothing, and nothing else would say so.
+                if any(member.typesafe_cut_quantile is not None for member in config.reranker_chain()):
+                    if not config.recall_decision_model_fallback:
+                        raise ValueError(
+                            f"{ENV_RERANKER_TYPESAFE_CUT_QUANTILE} is set, but recall is ranked by the decision "
+                            "model, which asks no cut question: the quantile would do nothing. Unset it, or keep "
+                            "recall on the typesafe reranker (leave the recall decision model unset)."
+                        )
+                    logger.warning(
+                        f"{ENV_RERANKER_TYPESAFE_CUT_QUANTILE} applies only to recalls the decision model fails "
+                        f"({ENV_RECALL_DECISION_MODEL_FALLBACK}): the decision model itself asks no cut question."
+                    )
                 cross_encoder = DecisionModelReranker(engine)
-                if get_config().recall_decision_model_fallback:
+                if config.recall_decision_model_fallback:
                     fallback = CrossEncoderReranker(create_cross_encoder_from_env())
         self.cross_encoder = cross_encoder
         self.fallback = fallback
