@@ -474,8 +474,10 @@ class PostgreSQLDialect(SQLDialect):
             # `, id` makes the LIMIT cut a TOTAL order (hub#1029). BM25 scores tie exactly and often, and
             # without it the rows that survive a cut through a tie are the database's scan order -- which a
             # restore rewrites, so a restored copy retrieved a different candidate set. _order_arm re-sorts
-            # after retrieval and cannot bring back a row the SQL already dropped. Native already ends
-            # in it (upstream's #6056), and is not given it twice.
+            # after retrieval and cannot bring back a row the SQL already dropped. Every engine gets it:
+            # the fork takes the same candidates after a restore over the index-order shortcut the
+            # comment above keeps for the others. Native already ends in it (upstream's #6056), and is
+            # not given it twice.
             f" ORDER BY {bm25_order_by if bm25_order_by.endswith(', id') else bm25_order_by + ', id'}"
             f" LIMIT {limit_param})"
         )

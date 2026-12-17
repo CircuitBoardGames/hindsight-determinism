@@ -358,8 +358,12 @@ class CrossEncoderReranker:
                 config = get_config()
                 # Fork: the cut quantile belongs to the listwise typesafe reranker's cut question.
                 # DecisionModelReranker judges each candidate on its own and asks no cut question,
-                # so here the setting would do nothing, and nothing else would say so.
-                if any(member.typesafe_cut_quantile is not None for member in config.reranker_chain()):
+                # so here the setting would do nothing, and nothing else would say so. A quantile left
+                # on a chain with no typesafe member was already inert, and is not this refusal's.
+                if any(
+                    member.provider.lower() == "typesafe" and member.typesafe_cut_quantile is not None
+                    for member in config.reranker_chain()
+                ):
                     if not config.recall_decision_model_fallback:
                         raise ValueError(
                             f"{ENV_RERANKER_TYPESAFE_CUT_QUANTILE} is set, but recall is ranked by the decision "

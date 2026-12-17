@@ -94,12 +94,14 @@ def test_the_factory_hands_the_cut_quantile_to_the_decision_engine(monkeypatch):
 # Moving live off the deprecated typesafe reranker would have dropped the quantile without a word.
 
 
-def _recall_on_the_decision_model(monkeypatch, *, cut_quantile: str | None, fallback: bool = False):
+def _recall_on_the_decision_model(
+    monkeypatch, *, cut_quantile: str | None, fallback: bool = False, reranker: str = "typesafe"
+):
     from hindsight_api.engine.search.reranking import CrossEncoderReranker
 
     monkeypatch.setenv("HINDSIGHT_API_DECISION_MODEL_PROVIDER", "typesafe")
     monkeypatch.setenv("HINDSIGHT_API_DECISION_MODEL_API_KEY", "test-key")
-    monkeypatch.setenv("HINDSIGHT_API_RERANKER_PROVIDER", "typesafe")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_PROVIDER", reranker)
     monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_API_KEY", "test-key")
     if cut_quantile is not None:
         monkeypatch.setenv("HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE", cut_quantile)
@@ -130,3 +132,15 @@ def test_a_cut_quantile_is_kept_for_the_fallback_reranker_and_said(monkeypatch, 
     assert reranker.fallback.cross_encoder._client.cut_quantile == 0.8
     said = [r.getMessage() for r in caplog.records if "HINDSIGHT_API_RERANKER_TYPESAFE_CUT_QUANTILE" in r.getMessage()]
     assert len(said) == 1 and "only to recalls the decision model fails" in said[0]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_a_quantile_left_on_a_chain_with_no_typesafe_member_is_not_refused(monkeypatch, caplog, fallback):
+    """It was inert before the decision model came in: no start-up failure, and no warning that it applies."""
+    from hindsight_api.engine.search.decision_reranker import DecisionModelReranker
+
+    with caplog.at_level(logging.WARNING, logger="hindsight_api.engine.search.reranking"):
+        reranker = _recall_on_the_decision_model(monkeypatch, cut_quantile="0.8", fallback=fallback, reranker="rrf")
+
+    assert isinstance(reranker.cross_encoder, DecisionModelReranker)
+    assert not [r for r in caplog.records if "CUT_QUANTILE" in r.getMessage()]

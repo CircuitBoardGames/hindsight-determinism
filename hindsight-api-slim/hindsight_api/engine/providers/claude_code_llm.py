@@ -27,14 +27,20 @@ from hindsight_api.engine.llm_interface import (
     ProviderContentPolicyError,
     ProviderRateLimitResetError,
 )
-from hindsight_api.engine.llm_trace import LLMResponseUsage, record_queue_wait, stash_response_usage
+from hindsight_api.engine.llm_trace import (
+    LLMResponseUsage,
+    current_call_metadata,
+    current_trace_context,
+    record_queue_wait,
+    stash_response_usage,
+)
 from hindsight_api.engine.llm_wrapper import parse_llm_json, validate_reply
 from hindsight_api.engine.permit_wait import waiting_for_permit
 from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
 from hindsight_api.engine.response_models import TokenUsage
 from hindsight_api.engine.structured_output import provider_json_schema
 from hindsight_api.metrics import get_metrics_collector
-from hindsight_api.worker.stage import set_stage
+from hindsight_api.worker.stage import get_stage, set_stage
 
 from ..response_models import LLMCallResult
 
@@ -48,21 +54,39 @@ logger = logging.getLogger(__name__)
 # global permit behind one ~30 s CLI, and calls to healthy providers queued behind them.
 # The lock order is CLI -> per-op -> global on every path: the wrapper always gates this
 # provider per attempt (supports_attempt_scoped_concurrency), so no call arrives here
-# already holding a permit that the CLI's holder could be waiting on.
+# already holding a permit that the CLI's holder could be waiting on. The price: the holder
+# waits for its permits with the CLI idle, so a background holder queued behind foreground
+# permit waiters delays the next foreground CLI call by that wait.
 _CLI_SLOTS = CrossLoopSemaphore(1)
 
 
 @asynccontextmanager
 async def _one_cli():
+    from hindsight_api.schema_context import get_current_bank_id, get_current_schema
     from hindsight_api.worker.background import in_background_task
 
+    # This queue is where a call now waits longest, so it takes turns the way the permits'
+    # queue does (llm_wrapper._acquire_permits): by tenant, then bank, then document (#6727).
+    trace_ctx = current_trace_context()
+    call_meta = current_call_metadata()
+    # A retry arrives stamped `attempt=N`, which reads as a request in flight: a refresh cut
+    # off while queued here would pause automatic refresh (on_task_wall_timeout). A first
+    # attempt is already `.queued`, a failed one `.backoff`.
+    stage = get_stage()
+    if stage and not stage.endswith((".queued", ".backoff")):
+        set_stage(f"{stage}.queued")
     queue_start = time.monotonic()
     # Queued for the CLI is queued for capacity, like a permit: time limits that opted in
     # exclude it (#6140), and the trace reports it as queue wait, not provider time (#3881).
     with waiting_for_permit():
-        await _CLI_SLOTS.acquire(background=in_background_task())
-    record_queue_wait(time.monotonic() - queue_start)
+        await _CLI_SLOTS.acquire(
+            background=in_background_task(),
+            tenant=get_current_schema(),
+            bank=(trace_ctx.bank_id if trace_ctx is not None else None) or get_current_bank_id(),
+            document=call_meta.get("document_id") if call_meta else None,
+        )
     try:
+        record_queue_wait(time.monotonic() - queue_start)
         yield
     finally:
         _CLI_SLOTS.release()

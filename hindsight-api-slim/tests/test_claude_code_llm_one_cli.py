@@ -242,3 +242,70 @@ async def test_a_plain_time_limit_still_counts_the_cli_queue(monkeypatch):
         async with asyncio.timeout(0.2):
             await _call(provider)
     await asyncio.wait_for(running, 5)
+
+
+@pytest.mark.asyncio
+async def test_banks_take_turns_in_the_cli_queue(monkeypatch):
+    """One bank's burst must not make another bank's single call wait for all of it (#6727):
+    with the permits taken after the slot, this queue is the only one a burst lines up in."""
+    from hindsight_api.schema_context import _current_bank_id
+
+    release, started = asyncio.Event(), asyncio.Event()
+    served: list[str] = []
+    first = [True]
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        if first:
+            first.pop()
+            started.set()
+            await release.wait()
+        else:
+            served.append(prompt)
+        yield _FakeAssistantMessage(content=[_FakeTextBlock(text="ok")])
+        yield _FakeResultMessage(subtype="success", is_error=False, result="ok")
+
+    _fake_sdk(monkeypatch, fake_query)
+    provider = _provider()
+
+    async def call(bank: str, label: str):
+        _current_bank_id.set(bank)  # a task's own context: gone with the task
+        return await provider.call(messages=[{"role": "user", "content": label}], max_retries=0, scope="test")
+
+    running = asyncio.create_task(call("bank-a", "a0"))
+    await asyncio.wait_for(started.wait(), 5)
+    queued = [asyncio.create_task(call("bank-a", label)) for label in ("a1", "a2", "a3")]
+    queued.append(asyncio.create_task(call("bank-b", "b1")))
+    await asyncio.sleep(0.1)  # all four are in the queue, in that order
+
+    release.set()
+    await asyncio.wait_for(asyncio.gather(running, *queued), 5)
+
+    assert served == ["a1", "b1", "a2", "a3"]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_queued_for_the_cli_is_stamped_queued(monkeypatch):
+    """A retry reaches the queue stamped `attempt=N`, which reads as a request in flight: a refresh
+    cut off there would pause automatic refresh. Queued, its stage says so."""
+    from hindsight_api.worker.stage import StageHolder, bind_holder
+
+    release, started = asyncio.Event(), asyncio.Event()
+    _fake_sdk(monkeypatch, _first_call_holds_the_cli(release, started))
+    provider = _provider()
+    holder = StageHolder(stage="llm.claude_code.test.attempt=1/4")
+
+    async def retry():
+        bind_holder(holder)
+        return await _call(provider)
+
+    running = asyncio.create_task(_call(provider))
+    await asyncio.wait_for(started.wait(), 5)
+    queued = asyncio.create_task(retry())
+    await asyncio.sleep(0.1)
+
+    stage_while_queued = holder.stage
+    release.set()
+    await asyncio.wait_for(asyncio.gather(running, queued), 5)
+
+    assert stage_while_queued == "llm.claude_code.test.attempt=1/4.queued"
+    assert holder.stage == "llm.claude_code.test.attempt=1/1"  # in flight again once the slot is held
