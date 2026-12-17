@@ -56,3 +56,23 @@ async def test_a_reply_without_usage_still_answers(caplog):
     question = DecisionQuestion(type="score", instructions="how deep?", criteria=["one", "two"])
     answer = await model._ask_once("state", {"depth": question})
     assert answer.answers["depth"].score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_a_logging_failure_never_breaks_the_reply(monkeypatch):
+    """The usage line is bookkeeping: recall must get its answer even when writing it raises."""
+    from hindsight_api.engine import decision_model
+
+    model = _model()
+
+    async def post(path, body, headers):
+        return {"id": "gen-1", "answers": {"depth": {"score": 1.0}}, "usage": {"input_tokens": 120}}
+
+    def broken(*_args, **_kwargs):
+        raise OSError("log sink gone")
+
+    model._post = post  # type: ignore[method-assign]
+    monkeypatch.setattr(decision_model.logger, "info", broken)
+    question = DecisionQuestion(type="score", instructions="how deep?", criteria=["one", "two"])
+    answer = await model._ask_once("state", {"depth": question})
+    assert answer.answers["depth"].score == 1.0
