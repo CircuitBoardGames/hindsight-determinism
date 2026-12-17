@@ -36,3 +36,5 @@ def test_bm25_limit_cuts_a_total_order(extension, floor):
     order_by = re.search(r"ORDER BY (.*?) LIMIT \$3", sql, re.S)
     assert order_by, sql
     assert order_by.group(1).rstrip().endswith(", id"), order_by.group(1)
+    # Once: native's own order already ends in it, and the arm must not append a second.
+    assert not order_by.group(1).rstrip().endswith(", id, id"), order_by.group(1)
