@@ -478,7 +478,7 @@ class PostgreSQLDialect(SQLDialect):
             # the fork takes the same candidates after a restore over the index-order shortcut the
             # comment above keeps for the others. Native already ends in it (upstream's #6056), and is
             # not given it twice.
-            f" ORDER BY {bm25_order_by if bm25_order_by.endswith(', id') else bm25_order_by + ', id'}"
+            f" ORDER BY {bm25_order_by.removesuffix(', id')}, id"
             f" LIMIT {limit_param})"
         )
 

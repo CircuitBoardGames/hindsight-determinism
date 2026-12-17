@@ -114,6 +114,28 @@ def test_a_cut_quantile_is_refused_when_the_decision_model_ranks_recall(monkeypa
         _recall_on_the_decision_model(monkeypatch, cut_quantile="0.8")
 
 
+def test_the_refusal_names_the_chain_member_that_set_it(monkeypatch):
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_1_PROVIDER", "typesafe")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_1_TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_1_TYPESAFE_CUT_QUANTILE", "0.8")
+
+    with pytest.raises(ValueError, match="^HINDSIGHT_API_RERANKER_1_TYPESAFE_CUT_QUANTILE is set"):
+        _recall_on_the_decision_model(monkeypatch, cut_quantile=None, reranker="rrf")
+
+
+def test_the_remedy_the_refusal_names_keeps_recall_on_the_typesafe_reranker(monkeypatch):
+    """PASSES ON BASE: the message's advice is checked, not the refusal. A decision model for the
+    other operations, recall opted out: the quantile is live again."""
+    from hindsight_api.engine.search.decision_reranker import ListwiseDecisionReranker
+
+    monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER", "none")
+
+    reranker = _recall_on_the_decision_model(monkeypatch, cut_quantile="0.8")
+
+    assert isinstance(reranker.cross_encoder, ListwiseDecisionReranker)
+    assert reranker.cross_encoder._client.cut_quantile == 0.8
+
+
 def test_without_a_cut_quantile_the_decision_model_ranks_recall(monkeypatch):
     """PASSES ON BASE: the control. The refusal is the quantile's, not the decision model's."""
     from hindsight_api.engine.search.decision_reranker import DecisionModelReranker

@@ -341,11 +341,7 @@ class CrossEncoderReranker:
                 explicit encoder is unchanged. MemoryEngine passes the callable it was given.
         """
         if cross_encoder is None:
-            from hindsight_api.config import (
-                ENV_RECALL_DECISION_MODEL_FALLBACK,
-                ENV_RERANKER_TYPESAFE_CUT_QUANTILE,
-                get_config,
-            )
+            from hindsight_api.config import ENV_RECALL_DECISION_MODEL_FALLBACK, get_config
             from hindsight_api.engine.cross_encoder import create_cross_encoder_from_env
 
             # A decision model set up for recall replaces the configured reranker, which then
@@ -360,18 +356,20 @@ class CrossEncoderReranker:
                 # DecisionModelReranker judges each candidate on its own and asks no cut question,
                 # so here the setting would do nothing, and nothing else would say so. A quantile left
                 # on a chain with no typesafe member was already inert, and is not this refusal's.
-                if any(
-                    member.provider.lower() == "typesafe" and member.typesafe_cut_quantile is not None
+                quantiles = ", ".join(
+                    member.env_name("TYPESAFE_CUT_QUANTILE")
                     for member in config.reranker_chain()
-                ):
+                    if member.provider.lower() == "typesafe" and member.typesafe_cut_quantile is not None
+                )
+                if quantiles:
                     if not config.recall_decision_model_fallback:
                         raise ValueError(
-                            f"{ENV_RERANKER_TYPESAFE_CUT_QUANTILE} is set, but recall is ranked by the decision "
-                            "model, which asks no cut question: the quantile would do nothing. Unset it, or keep "
-                            "recall on the typesafe reranker (leave the recall decision model unset)."
+                            f"{quantiles} is set, but recall is ranked by the decision model, which asks no cut "
+                            "question: the quantile would do nothing. Unset it, or keep recall on the typesafe "
+                            "reranker with HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=none."
                         )
                     logger.warning(
-                        f"{ENV_RERANKER_TYPESAFE_CUT_QUANTILE} applies only to recalls the decision model fails "
+                        f"{quantiles} applies only to recalls the decision model fails "
                         f"({ENV_RECALL_DECISION_MODEL_FALLBACK}): the decision model itself asks no cut question."
                     )
                 cross_encoder = DecisionModelReranker(engine)

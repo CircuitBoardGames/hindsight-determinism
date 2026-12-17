@@ -14,7 +14,7 @@ import os
 import re
 import tempfile
 import time
-from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager, nullcontext
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, aclosing, asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, AsyncGenerator, Callable, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -55,9 +55,24 @@ logger = logging.getLogger(__name__)
 # The lock order is CLI -> per-op -> global on every path: the wrapper always gates this
 # provider per attempt (supports_attempt_scoped_concurrency), so no call arrives here
 # already holding a permit that the CLI's holder could be waiting on. The price: the holder
-# waits for its permits with the CLI idle, so a background holder queued behind foreground
-# permit waiters delays the next foreground CLI call by that wait.
+# waits for its permits with the CLI idle. It therefore asks for them as a live request does
+# (_as_live_request), background task or not: a background waiter gets a permit only when no
+# live request is queued, so a background holder could otherwise sit on the one CLI for as
+# long as live requests kept the permits busy, with every live claude-code call behind it.
+# Also new with this order: a time limit that excludes permit wait is held for the CLI queue
+# and then again for the permit queue, each up to its max_wait.
 _CLI_SLOTS = CrossLoopSemaphore(1)
+
+
+@contextmanager
+def _as_live_request():
+    from hindsight_api.worker import background
+
+    token = background._in_background_task.set(False)
+    try:
+        yield
+    finally:
+        background._in_background_task.reset(token)
 
 
 @asynccontextmanager
@@ -69,9 +84,9 @@ async def _one_cli():
     # queue does (llm_wrapper._acquire_permits): by tenant, then bank, then document (#6727).
     trace_ctx = current_trace_context()
     call_meta = current_call_metadata()
-    # A retry arrives stamped `attempt=N`, which reads as a request in flight: a refresh cut
-    # off while queued here would pause automatic refresh (on_task_wall_timeout). A first
-    # attempt is already `.queued`, a failed one `.backoff`.
+    # A retry after a reply that would not parse arrives stamped `attempt=N`, which reads as a
+    # request in flight: a refresh cut off while queued here would pause automatic refresh
+    # (on_task_wall_timeout). A first attempt arrives `.queued`, one that raised `.backoff`.
     stage = get_stage()
     if stage and not stage.endswith((".queued", ".backoff")):
         set_stage(f"{stage}.queued")
@@ -522,7 +537,10 @@ class ClaudeCodeLLM(LLMInterface):
                 full_text = ""
                 sdk_usage: dict[str, Any] | None = None
 
-                async with _one_cli(), attempt_context() if attempt_context is not None else nullcontext():
+                async with _one_cli(), AsyncExitStack() as permits:
+                    if attempt_context is not None:
+                        with _as_live_request():
+                            await permits.enter_async_context(attempt_context())
                     set_stage(f"llm.claude_code.{scope}.attempt={attempt + 1}/{max_retries + 1}")
                     # aclosing: an error result raised below must tear the CLI down
                     # before _one_cli frees the slot, not later on a finalizer. query() is

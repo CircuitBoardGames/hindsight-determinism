@@ -51,6 +51,15 @@ class _Gauge:
         self.live -= 1
 
 
+@pytest.fixture(autouse=True)
+def _a_slot_of_its_own(monkeypatch):
+    """The slot is process-wide: a test that failed holding it would stall every test after it."""
+    from hindsight_api._cross_loop import CrossLoopSemaphore
+    from hindsight_api.engine.providers import claude_code_llm
+
+    monkeypatch.setattr(claude_code_llm, "_CLI_SLOTS", CrossLoopSemaphore(1))
+
+
 def _fake_sdk(monkeypatch, query) -> None:
     import claude_agent_sdk
 
@@ -211,12 +220,12 @@ async def test_time_queued_for_the_cli_is_kept_out_of_an_opted_in_time_limit(mon
 
     running = asyncio.create_task(_call(provider))
     await asyncio.wait_for(started.wait(), 5)
-    asyncio.get_running_loop().call_later(0.4, release.set)  # the queue outlasts the 0.2 s limit
+    asyncio.get_running_loop().call_later(1.0, release.set)  # the queue outlasts the 0.5 s limit
 
     waited = LLMQueueWait()
     token = set_queue_wait_sink(waited)
     try:
-        async with asyncio.timeout(0.2) as limit:
+        async with asyncio.timeout(0.5) as limit:
             with excluding_permit_wait(limit, max_wait=5.0):
                 result = await _call(provider)
     finally:
@@ -224,7 +233,7 @@ async def test_time_queued_for_the_cli_is_kept_out_of_an_opted_in_time_limit(mon
     await asyncio.wait_for(running, 5)
 
     assert result.content == "ok"
-    assert waited.seconds >= 0.3
+    assert waited.seconds >= 0.8
 
 
 @pytest.mark.asyncio
@@ -236,10 +245,10 @@ async def test_a_plain_time_limit_still_counts_the_cli_queue(monkeypatch):
 
     running = asyncio.create_task(_call(provider))
     await asyncio.wait_for(started.wait(), 5)
-    asyncio.get_running_loop().call_later(0.4, release.set)
+    asyncio.get_running_loop().call_later(1.0, release.set)
 
     with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.2):
+        async with asyncio.timeout(0.5):
             await _call(provider)
     await asyncio.wait_for(running, 5)
 
@@ -309,3 +318,78 @@ async def test_a_retry_queued_for_the_cli_is_stamped_queued(monkeypatch):
 
     assert stage_while_queued == "llm.claude_code.test.attempt=1/4.queued"
     assert holder.stage == "llm.claude_code.test.attempt=1/1"  # in flight again once the slot is held
+
+
+@pytest.mark.asyncio
+async def test_the_cli_holder_asks_for_its_permits_as_a_live_request(monkeypatch):
+    """A background waiter gets a permit only when no live request is queued. Holding the one
+    CLI while waiting like that, it would keep every live claude-code call behind it."""
+    from contextlib import asynccontextmanager
+
+    from hindsight_api.worker.background import in_background_task, mark_background_task
+
+    seen: dict[str, bool] = {}
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        seen["running the CLI"] = in_background_task()
+        yield _FakeAssistantMessage(content=[_FakeTextBlock(text="ok")])
+        yield _FakeResultMessage(subtype="success", is_error=False, result="ok")
+
+    @asynccontextmanager
+    async def permits():
+        seen["asking for permits"] = in_background_task()
+        yield
+
+    _fake_sdk(monkeypatch, fake_query)
+    provider = _provider()
+
+    async def background_call():
+        mark_background_task()
+        result = await provider.call(
+            messages=[{"role": "user", "content": "hi"}], max_retries=0, scope="test", attempt_context=permits
+        )
+        seen["afterwards"] = in_background_task()
+        return result
+
+    await asyncio.wait_for(asyncio.create_task(background_call()), 5)
+
+    assert seen == {"asking for permits": False, "running the CLI": True, "afterwards": True}
+
+
+@pytest.mark.asyncio
+async def test_a_call_cancelled_waiting_for_its_permits_frees_the_cli(monkeypatch):
+    """PASSES ON BASE, where nothing held the slot there. The slot is now held while the permits
+    are waited for: a call cut off there must not keep it."""
+    from contextlib import asynccontextmanager
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        yield _FakeAssistantMessage(content=[_FakeTextBlock(text="ok")])
+        yield _FakeResultMessage(subtype="success", is_error=False, result="ok")
+
+    waiting = asyncio.Event()
+
+    @asynccontextmanager
+    async def permits_that_never_come():
+        waiting.set()
+        await asyncio.Event().wait()
+        yield
+
+    _fake_sdk(monkeypatch, fake_query)
+    provider = _provider()
+
+    stuck = asyncio.create_task(
+        provider.call(
+            messages=[{"role": "user", "content": "hi"}],
+            max_retries=0,
+            scope="test",
+            attempt_context=permits_that_never_come,
+        )
+    )
+    await asyncio.wait_for(waiting.wait(), 5)
+    stuck.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stuck
+
+    result = await asyncio.wait_for(_call(provider), 5)
+
+    assert result.content == "ok"
