@@ -27,8 +27,9 @@ from hindsight_api.engine.llm_interface import (
     ProviderContentPolicyError,
     ProviderRateLimitResetError,
 )
-from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
+from hindsight_api.engine.llm_trace import LLMResponseUsage, record_queue_wait, stash_response_usage
 from hindsight_api.engine.llm_wrapper import parse_llm_json, validate_reply
+from hindsight_api.engine.permit_wait import waiting_for_permit
 from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
 from hindsight_api.engine.response_models import TokenUsage
 from hindsight_api.engine.structured_output import provider_json_schema
@@ -42,9 +43,12 @@ logger = logging.getLogger(__name__)
 # Every attempt spawns a local `claude` CLI (~0.3-0.8 GB, ~30 s). When this provider is
 # the failover member, every chain falls over to it at once and the CLIs stack until the
 # service hits its MemoryMax and is OOM-killed. One CLI at a time, process-wide: callers
-# queue instead. Taken INSIDE attempt_context, after the per-op and global permits, so the
-# lock order is per-op -> global -> CLI everywhere and no call can hold this one while
-# waiting on a permit another holder of it needs.
+# queue instead. Taken OUTSIDE attempt_context, before the per-op and global permits, so a
+# call queued for the CLI holds no permit. Taken inside, a burst of failovers parked every
+# global permit behind one ~30 s CLI, and calls to healthy providers queued behind them.
+# The lock order is CLI -> per-op -> global on every path: the wrapper always gates this
+# provider per attempt (supports_attempt_scoped_concurrency), so no call arrives here
+# already holding a permit that the CLI's holder could be waiting on.
 _CLI_SLOTS = CrossLoopSemaphore(1)
 
 
@@ -52,7 +56,12 @@ _CLI_SLOTS = CrossLoopSemaphore(1)
 async def _one_cli():
     from hindsight_api.worker.background import in_background_task
 
-    await _CLI_SLOTS.acquire(background=in_background_task())
+    queue_start = time.monotonic()
+    # Queued for the CLI is queued for capacity, like a permit: time limits that opted in
+    # exclude it (#6140), and the trace reports it as queue wait, not provider time (#3881).
+    with waiting_for_permit():
+        await _CLI_SLOTS.acquire(background=in_background_task())
+    record_queue_wait(time.monotonic() - queue_start)
     try:
         yield
     finally:
@@ -489,7 +498,7 @@ class ClaudeCodeLLM(LLMInterface):
                 full_text = ""
                 sdk_usage: dict[str, Any] | None = None
 
-                async with attempt_context() if attempt_context is not None else nullcontext(), _one_cli():
+                async with _one_cli(), attempt_context() if attempt_context is not None else nullcontext():
                     set_stage(f"llm.claude_code.{scope}.attempt={attempt + 1}/{max_retries + 1}")
                     # aclosing: an error result raised below must tear the CLI down
                     # before _one_cli frees the slot, not later on a finalizer. query() is

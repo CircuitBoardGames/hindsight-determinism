@@ -144,3 +144,101 @@ async def test_cli_torn_down_before_the_slot_frees(monkeypatch):
 
     assert sum(isinstance(r, RuntimeError) for r in results) == 1
     assert gauge.peak == 1
+
+
+def _first_call_holds_the_cli(release: asyncio.Event, started: asyncio.Event):
+    """A fake query() whose first call holds the CLI until released; later calls answer at once."""
+    first = [True]
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        if first:
+            first.pop()
+            started.set()
+            await release.wait()
+        yield _FakeAssistantMessage(content=[_FakeTextBlock(text="ok")])
+        yield _FakeResultMessage(subtype="success", is_error=False, result="ok")
+
+    return fake_query
+
+
+@pytest.mark.asyncio
+async def test_a_call_queued_for_the_cli_holds_no_permit(monkeypatch):
+    """The per-attempt permits are taken once the CLI slot is in hand, not while queued for it:
+    a burst of failovers must not park every global permit behind one CLI."""
+    from contextlib import asynccontextmanager
+
+    release, started = asyncio.Event(), asyncio.Event()
+    _fake_sdk(monkeypatch, _first_call_holds_the_cli(release, started))
+    provider = _provider()
+    holding = [0]
+
+    @asynccontextmanager
+    async def permits():
+        holding[0] += 1
+        try:
+            yield
+        finally:
+            holding[0] -= 1
+
+    def call():
+        return provider.call(
+            messages=[{"role": "user", "content": "hi"}], max_retries=0, scope="test", attempt_context=permits
+        )
+
+    running = asyncio.create_task(call())
+    await asyncio.wait_for(started.wait(), 5)
+    queued = [asyncio.create_task(call()) for _ in range(3)]
+    await asyncio.sleep(0.1)  # long enough for the three to reach the slot's queue
+
+    held_while_queued = holding[0]
+    release.set()
+    results = await asyncio.wait_for(asyncio.gather(running, *queued), 5)
+
+    assert len(results) == 4
+    assert held_while_queued == 1  # the running call's own; none for the three queued
+
+
+@pytest.mark.asyncio
+async def test_time_queued_for_the_cli_is_kept_out_of_an_opted_in_time_limit(monkeypatch):
+    """Queued behind another call's CLI is queued for capacity, like a permit (#6140): a limit
+    that excludes permit wait is not charged for it, and the trace reports it as queue wait."""
+    from hindsight_api.engine.llm_trace import LLMQueueWait, reset_queue_wait_sink, set_queue_wait_sink
+    from hindsight_api.engine.permit_wait import excluding_permit_wait
+
+    release, started = asyncio.Event(), asyncio.Event()
+    _fake_sdk(monkeypatch, _first_call_holds_the_cli(release, started))
+    provider = _provider()
+
+    running = asyncio.create_task(_call(provider))
+    await asyncio.wait_for(started.wait(), 5)
+    asyncio.get_running_loop().call_later(0.4, release.set)  # the queue outlasts the 0.2 s limit
+
+    waited = LLMQueueWait()
+    token = set_queue_wait_sink(waited)
+    try:
+        async with asyncio.timeout(0.2) as limit:
+            with excluding_permit_wait(limit, max_wait=5.0):
+                result = await _call(provider)
+    finally:
+        reset_queue_wait_sink(token)
+    await asyncio.wait_for(running, 5)
+
+    assert result.content == "ok"
+    assert waited.seconds >= 0.3
+
+
+@pytest.mark.asyncio
+async def test_a_plain_time_limit_still_counts_the_cli_queue(monkeypatch):
+    """PASSES ON BASE: the control for the test above. Only a limit that opted in is held."""
+    release, started = asyncio.Event(), asyncio.Event()
+    _fake_sdk(monkeypatch, _first_call_holds_the_cli(release, started))
+    provider = _provider()
+
+    running = asyncio.create_task(_call(provider))
+    await asyncio.wait_for(started.wait(), 5)
+    asyncio.get_running_loop().call_later(0.4, release.set)
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await _call(provider)
+    await asyncio.wait_for(running, 5)
